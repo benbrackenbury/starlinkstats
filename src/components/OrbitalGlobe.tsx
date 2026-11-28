@@ -2,8 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { WORLD_LAND_PATH } from "@/data/worldLandPath";
 import { formatCount, formatUtcStamp } from "@/lib/format";
+import {
+  buildInitialEarthTexture,
+  loadHighResEarthAssets,
+} from "@/lib/earthGeometry";
 import {
   formatLat,
   formatLon,
@@ -51,6 +54,8 @@ type ThemePalette = {
   landDay: THREE.Color;
   landNight: THREE.Color;
   coast: THREE.Color;
+  border: THREE.Color;
+  shelf: THREE.Color;
   grid: THREE.Color;
   rim: THREE.Color;
   nightLight: THREE.Color;
@@ -66,9 +71,9 @@ const PRESET_ANGLES: Record<
 > = {
   global: { lat: 22, lon: -24, dist: 3.15, label: "Global" },
   polar: { lat: 79, lon: 15, dist: 2.95, label: "North Pole" },
-  americas: { lat: 32, lon: -94, dist: 2.55, label: "Americas" },
-  europe: { lat: 47, lon: 12, dist: 2.45, label: "Europe" },
-  asia: { lat: 28, lon: 112, dist: 2.55, label: "Asia-Pacific" },
+  americas: { lat: 32, lon: -94, dist: 2.5, label: "Americas" },
+  europe: { lat: 48, lon: 9, dist: 2.25, label: "Europe" },
+  asia: { lat: 28, lon: 112, dist: 2.5, label: "Asia-Pacific" },
 };
 
 const SHELL_LABEL: Record<ShellId, string> = {
@@ -102,7 +107,9 @@ function readThemePalette(): ThemePalette {
       landDay: new THREE.Color("#f8fafc"),
       landNight: new THREE.Color("#8ea6c0"),
       coast: new THREE.Color("#334155"),
-      grid: new THREE.Color("#94a3b8"),
+      border: new THREE.Color("#64748b"),
+      shelf: new THREE.Color("#93c5fd"),
+      grid: new THREE.Color("#64748b"),
       rim: new THREE.Color("#2563eb"),
       nightLight: new THREE.Color("#f59e0b"),
       gimbal: new THREE.Color("#64748b"),
@@ -117,12 +124,14 @@ function readThemePalette(): ThemePalette {
 
   return {
     isLight: false,
-    oceanDay: new THREE.Color("#0d2138"),
-    oceanNight: new THREE.Color("#040812"),
-    landDay: new THREE.Color("#1c344f"),
-    landNight: new THREE.Color("#0a1322"),
-    coast: new THREE.Color("#63a8dc"),
-    grid: new THREE.Color("#1e3a5f"),
+    oceanDay: new THREE.Color("#0c1d34"),
+    oceanNight: new THREE.Color("#050a14"),
+    landDay: new THREE.Color("#1f3b5c"),
+    landNight: new THREE.Color("#0d182b"),
+    coast: new THREE.Color("#60a5fa"),
+    border: new THREE.Color("#64748b"),
+    shelf: new THREE.Color("#38bdf8"),
+    grid: new THREE.Color("#38bdf8"),
     rim: new THREE.Color("#38bdf8"),
     nightLight: new THREE.Color("#fbbf24"),
     gimbal: new THREE.Color("#38bdf8"),
@@ -133,79 +142,6 @@ function readThemePalette(): ThemePalette {
       "97": readHex("--shell-97", "#c084fc"),
     },
   };
-}
-
-/**
- * Generates an equirectangular procedural data texture from Natural Earth 110m
- * vector land outlines (`WORLD_LAND_PATH`):
- * - R: land mask
- * - G: crisp coastline edge
- * - B: 15° graticule
- */
-function buildEarthDataTexture(): THREE.CanvasTexture {
-  const width = 2048;
-  const height = 1024;
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return new THREE.CanvasTexture(canvas);
-  }
-
-  ctx.fillStyle = "rgb(0, 0, 0)";
-  ctx.fillRect(0, 0, width, height);
-
-  const path = new Path2D(WORLD_LAND_PATH);
-  ctx.save();
-  ctx.scale(width / 360, height / 180);
-
-  // Land mask into Red channel
-  ctx.fillStyle = "rgb(255, 0, 0)";
-  ctx.fill(path);
-
-  // Coastlines into Green channel
-  ctx.globalCompositeOperation = "lighter";
-  ctx.strokeStyle = "rgb(0, 235, 0)";
-  ctx.lineWidth = 0.42;
-  ctx.lineJoin = "round";
-  ctx.stroke(path);
-
-  // Subtle 15-degree graticule into Blue channel
-  ctx.strokeStyle = "rgb(0, 0, 115)";
-  ctx.lineWidth = 0.16;
-  ctx.beginPath();
-  for (let lon = -165; lon <= 180; lon += 15) {
-    const x = lon + 180;
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, 180);
-  }
-  for (let lat = -75; lat <= 75; lat += 15) {
-    const y = 90 - lat;
-    ctx.moveTo(0, y);
-    ctx.lineTo(360, y);
-  }
-  ctx.stroke();
-
-  // Slightly stronger equator & prime meridian
-  ctx.strokeStyle = "rgb(0, 0, 215)";
-  ctx.lineWidth = 0.24;
-  ctx.beginPath();
-  ctx.moveTo(0, 90);
-  ctx.lineTo(360, 90);
-  ctx.moveTo(180, 0);
-  ctx.lineTo(180, 180);
-  ctx.stroke();
-
-  ctx.restore();
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.ClampToEdgeWrapping;
-  texture.colorSpace = THREE.NoColorSpace;
-  texture.anisotropy = 4;
-  texture.needsUpdate = true;
-  return texture;
 }
 
 const EARTH_VERT = /* glsl */ `
@@ -229,11 +165,12 @@ const EARTH_FRAG = /* glsl */ `
   uniform vec3 uSunDir;
   uniform float uShowTerminator;
   uniform float uIsLightMode;
+  uniform float uZoomDetail;
   uniform vec3 uOceanDay;
   uniform vec3 uOceanNight;
   uniform vec3 uLandDay;
   uniform vec3 uLandNight;
-  uniform vec3 uCoastColor;
+  uniform vec3 uShelfColor;
   uniform vec3 uGridColor;
   uniform vec3 uRimColor;
   uniform vec3 uNightLightColor;
@@ -243,65 +180,122 @@ const EARTH_FRAG = /* glsl */ `
   varying vec3 vViewDir;
   varying vec3 vLocalPos;
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
+  // Smooth continuous 3D value noise (zero blocky UV squares at any zoom)
+  float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  float noise3(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+
+    return mix(
+      mix(
+        mix(hash31(i + vec3(0, 0, 0)), hash31(i + vec3(1, 0, 0)), f.x),
+        mix(hash31(i + vec3(0, 1, 0)), hash31(i + vec3(1, 1, 0)), f.x),
+        f.y
+      ),
+      mix(
+        mix(hash31(i + vec3(0, 0, 1)), hash31(i + vec3(1, 0, 1)), f.x),
+        mix(hash31(i + vec3(0, 1, 1)), hash31(i + vec3(1, 1, 1)), f.x),
+        f.y
+      ),
+      f.z
+    );
+  }
+
+  float fbm3(vec3 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * noise3(p);
+      p = p * 2.07 + vec3(17.1, 31.7, 11.3);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  // Screen-space derivative anti-aliased hairline graticule (always 1px crisp)
+  float gridLine(float coord, float stepDeg, float widthPx) {
+    float scaled = coord / stepDeg;
+    float dist = abs(fract(scaled - 0.5) - 0.5);
+    float fw = max(fwidth(scaled), 0.0001);
+    return 1.0 - smoothstep(0.0, fw * widthPx, dist);
   }
 
   void main() {
     vec4 data = texture2D(uMap, vUv);
-    float land = smoothstep(0.3, 0.7, data.r);
-    float coast = data.g;
-    float grid = data.b;
+    // Crisp sub-pixel anti-aliased land mask from 4K texture
+    float landRaw = data.r;
+    float landFw = max(fwidth(landRaw), 0.02);
+    float land = smoothstep(0.5 - landFw, 0.5 + landFw, landRaw);
+    float shelf = data.g * (1.0 - land);
+    float cityGlow = data.b * land;
 
     vec3 n = normalize(vNormalWorld);
     vec3 sun = normalize(uSunDir);
     float ndotl = dot(n, sun);
 
     float dayFactor = mix(1.0, smoothstep(-0.18, 0.22, ndotl), uShowTerminator);
+    float hemiLight = 0.8 + 0.2 * clamp(ndotl * 0.5 + 0.5, 0.0, 1.0);
 
-    float hemiLight = 0.78 + 0.22 * clamp(ndotl * 0.5 + 0.5, 0.0, 1.0);
-    vec3 ocean = mix(uOceanNight, uOceanDay * hemiLight, dayFactor);
-    vec3 landCol = mix(uLandNight, uLandDay * hemiLight, dayFactor);
+    // Smooth continuous topographic relief on land & subtle ocean bathymetry
+    float relief = fbm3(vLocalPos * 14.0);
+    float fineRelief = fbm3(vLocalPos * 42.0);
+    float terrainShade = mix(0.88, 1.14, relief * 0.72 + fineRelief * 0.28);
+    float oceanShade = mix(0.92, 1.08, relief);
 
-    // Subtle dot-matrix topography stipple on landmasses
-    vec2 cell = floor(vUv * vec2(360.0, 180.0));
-    float dotMask = step(0.86, hash21(cell));
-    landCol += (uIsLightMode > 0.5 ? -0.025 : 0.032) * dotMask * land * dayFactor;
+    vec3 ocean = mix(uOceanNight, uOceanDay * hemiLight, dayFactor) * oceanShade;
+    vec3 landCol = mix(uLandNight, uLandDay * hemiLight, dayFactor) * terrainShade;
+
+    // Subtle continental shelf glow just offshore
+    ocean = mix(ocean, uShelfColor, shelf * (uIsLightMode > 0.5 ? 0.16 : 0.14) * mix(0.35, 1.0, dayFactor));
 
     vec3 color = mix(ocean, landCol, land);
 
     // Specular glint on sunlit oceans
     vec3 halfVec = normalize(sun + normalize(vViewDir));
-    float spec = pow(max(dot(n, halfVec), 0.0), 38.0) * (1.0 - land) * dayFactor;
-    color += vec3(0.45, 0.74, 0.96) * spec * (uIsLightMode > 0.5 ? 0.16 : 0.24);
+    float spec = pow(max(dot(n, halfVec), 0.0), 42.0) * (1.0 - land) * dayFactor;
+    color += vec3(0.45, 0.74, 0.96) * spec * (uIsLightMode > 0.5 ? 0.14 : 0.22);
 
-    // Subtle lat/lon graticule
-    color = mix(color, uGridColor, grid * (uIsLightMode > 0.5 ? 0.26 : 0.36));
+    // Analytic screen-space crisp lat/lon graticule
+    float latDeg = asin(clamp(vLocalPos.y, -1.0, 1.0)) * 57.2957795;
+    float lonDeg = atan(-vLocalPos.z, vLocalPos.x) * 57.2957795;
+    float polarFade = smoothstep(87.0, 74.0, abs(latDeg));
+    float majorLat = gridLine(latDeg, 15.0, 1.15);
+    float majorLon = gridLine(lonDeg, 15.0, 1.15) * polarFade;
+    float minorLat = gridLine(latDeg, 5.0, 1.0) * uZoomDetail;
+    float minorLon = gridLine(lonDeg, 5.0, 1.0) * polarFade * uZoomDetail;
 
-    // Luminous vector coastlines
-    float coastStrength = mix(0.45, 0.76, dayFactor);
-    color = mix(color, uCoastColor, coast * coastStrength);
+    float majorGrid = max(majorLat, majorLon);
+    float minorGrid = max(minorLat, minorLon);
+    float gridAlpha = majorGrid * (uIsLightMode > 0.5 ? 0.14 : 0.13) +
+                      minorGrid * (uIsLightMode > 0.5 ? 0.07 : 0.06);
+    color = mix(color, uGridColor, clamp(gridAlpha, 0.0, 0.3));
 
-    // Subtle night-side land glow clusters
+    // Smooth real-world metropolitan night lights (strictly on night side of land)
     float nightMask = (1.0 - dayFactor) * uShowTerminator;
-    float latWeight = smoothstep(0.92, 0.18, abs(vLocalPos.y));
-    float citySeed = hash21(floor(vUv * vec2(540.0, 270.0)));
-    float cityGlow = smoothstep(0.952, 0.994, citySeed) * land * latWeight * nightMask;
-    color += uNightLightColor * cityGlow * (uIsLightMode > 0.5 ? 0.42 : 0.95);
+    float warmCore = pow(clamp(cityGlow, 0.0, 1.0), 1.25);
+    float spark = smoothstep(0.38, 0.86, fineRelief);
+    float lightIntensity = warmCore * (0.65 + 0.55 * spark) * nightMask;
+    vec3 cityTint = mix(uNightLightColor, vec3(1.0, 0.95, 0.8), smoothstep(0.45, 0.95, warmCore));
+    color += cityTint * lightIntensity * (uIsLightMode > 0.5 ? 0.35 : 0.95);
 
     // Twilight solar terminator scatter band
-    float twilight = exp(-pow(ndotl * 6.5, 2.0)) * uShowTerminator;
-    vec3 twilightTint = uIsLightMode > 0.5 ? vec3(0.86, 0.52, 0.26) : vec3(0.98, 0.5, 0.22);
-    color += twilightTint * twilight * (uIsLightMode > 0.5 ? 0.12 : 0.25);
+    float twilight = exp(-pow(ndotl * 6.8, 2.0)) * uShowTerminator;
+    vec3 twilightTint = uIsLightMode > 0.5 ? vec3(0.86, 0.52, 0.26) : vec3(0.98, 0.48, 0.2);
+    color += twilightTint * twilight * (uIsLightMode > 0.5 ? 0.1 : 0.22);
 
     // Surface Fresnel limb scatter
     float fresnel = pow(1.0 - max(dot(n, normalize(vViewDir)), 0.0), 3.3);
-    float limbSun = mix(0.38, 1.0, dayFactor);
-    color += uRimColor * fresnel * limbSun * (uIsLightMode > 0.5 ? 0.24 : 0.5);
+    float limbSun = mix(0.35, 1.0, dayFactor);
+    color += uRimColor * fresnel * limbSun * (uIsLightMode > 0.5 ? 0.22 : 0.42);
 
     gl_FragColor = vec4(color, 1.0);
+    #include <colorspace_fragment>
   }
 `;
 
@@ -425,7 +419,6 @@ export function OrbitalGlobe({
   const onTickRef = useRef(onTick);
   onTickRef.current = onTick;
 
-  // Camera spherical state + smooth viewport shift when drawer opens
   const camStateRef = useRef({
     lat: PRESET_ANGLES.global.lat,
     lon: PRESET_ANGLES.global.lon,
@@ -484,7 +477,7 @@ export function OrbitalGlobe({
 
   const zoomBy = useCallback((delta: number) => {
     const cam = camStateRef.current;
-    cam.targetDist = Math.max(1.5, Math.min(4.6, cam.targetDist + delta));
+    cam.targetDist = Math.max(1.32, Math.min(4.6, cam.targetDist + delta));
   }, []);
 
   const resetTime = useCallback(() => {
@@ -493,7 +486,6 @@ export function OrbitalGlobe({
     setSimOffsetMs(0);
   }, []);
 
-  // Fly camera to selected satellite when picked
   useEffect(() => {
     if (selectedId == null) {
       if (presetRef.current === "follow") setPreset("global");
@@ -504,13 +496,12 @@ export function OrbitalGlobe({
     if (fix) {
       camStateRef.current.targetLat = Math.max(-72, Math.min(72, fix.lat));
       camStateRef.current.targetLon = fix.lon;
-      camStateRef.current.targetDist = Math.min(camStateRef.current.targetDist, 2.45);
+      camStateRef.current.targetDist = Math.min(camStateRef.current.targetDist, 2.35);
       camStateRef.current.autoSpin = false;
       setSelectedTelemetry(fix);
     }
   }, [selectedId, liveRef]);
 
-  // Main WebGL Three.js scene
   useEffect(() => {
     const canvas = canvasRef.current;
     const container = containerRef.current;
@@ -535,15 +526,16 @@ export function OrbitalGlobe({
     }
 
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy());
     renderer.setPixelRatio(pixelRatio);
     renderer.setClearColor(0x000000, 0);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 45);
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.05, 45);
 
     let palette = readThemePalette();
 
-    // 1. Deep-space starfield (dark mode)
+    // 1. Deep-space starfield
     const starCount = 950;
     const starPositions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i += 1) {
@@ -568,24 +560,25 @@ export function OrbitalGlobe({
     const stars = new THREE.Points(starGeo, starMat);
     scene.add(stars);
 
-    // 2. Earth sphere with procedural Natural Earth canvas texture + day/night GLSL shader
-    const earthTexture = buildEarthDataTexture();
+    // 2. Earth sphere (instant 110m texture, upgraded async to 4K 50m + 3D vector coastlines/borders)
+    let earthTexture = buildInitialEarthTexture(maxAniso);
     const earthUniforms = {
       uMap: { value: earthTexture },
       uSunDir: { value: new THREE.Vector3(1, 0.2, 0) },
       uShowTerminator: { value: 1.0 },
       uIsLightMode: { value: palette.isLight ? 1.0 : 0.0 },
+      uZoomDetail: { value: 0.0 },
       uOceanDay: { value: palette.oceanDay.clone() },
       uOceanNight: { value: palette.oceanNight.clone() },
       uLandDay: { value: palette.landDay.clone() },
       uLandNight: { value: palette.landNight.clone() },
-      uCoastColor: { value: palette.coast.clone() },
+      uShelfColor: { value: palette.shelf.clone() },
       uGridColor: { value: palette.grid.clone() },
       uRimColor: { value: palette.rim.clone() },
       uNightLightColor: { value: palette.nightLight.clone() },
     };
 
-    const earthGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 80, 56);
+    const earthGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 96, 64);
     const earthMat = new THREE.ShaderMaterial({
       uniforms: earthUniforms,
       vertexShader: EARTH_VERT,
@@ -593,6 +586,40 @@ export function OrbitalGlobe({
     });
     const earthMesh = new THREE.Mesh(earthGeo, earthMat);
     scene.add(earthMesh);
+
+    // 2b. Crisp 3D GPU Vector Coastlines & National Borders (Natural Earth 50m)
+    const coastMat = new THREE.LineBasicMaterial({
+      color: palette.coast,
+      transparent: true,
+      opacity: palette.isLight ? 0.65 : 0.62,
+    });
+    const borderMat = new THREE.LineBasicMaterial({
+      color: palette.border,
+      transparent: true,
+      opacity: 0.25,
+    });
+    let coastLinesMesh: THREE.LineSegments | null = null;
+    let borderLinesMesh: THREE.LineSegments | null = null;
+
+    let disposed = false;
+
+    void loadHighResEarthAssets(maxAniso).then((assets) => {
+      if (disposed) {
+        assets.texture.dispose();
+        assets.coastGeometry.dispose();
+        assets.borderGeometry.dispose();
+        return;
+      }
+      const prevTex = earthTexture;
+      earthTexture = assets.texture;
+      earthUniforms.uMap.value = earthTexture;
+      prevTex.dispose();
+
+      coastLinesMesh = new THREE.LineSegments(assets.coastGeometry, coastMat);
+      borderLinesMesh = new THREE.LineSegments(assets.borderGeometry, borderMat);
+      scene.add(coastLinesMesh);
+      scene.add(borderLinesMesh);
+    });
 
     // 3. Atmospheric Fresnel halo
     const atmosUniforms = {
@@ -614,7 +641,7 @@ export function OrbitalGlobe({
     const atmosMesh = new THREE.Mesh(atmosGeo, atmosMat);
     scene.add(atmosMesh);
 
-    // 4. Precision aerospace gimbal ring around equator
+    // 4. Precision aerospace equatorial gimbal ring
     const gimbalPts: THREE.Vector3[] = [];
     for (let i = 0; i <= 144; i += 1) {
       const a = (i / 144) * Math.PI * 2;
@@ -629,7 +656,7 @@ export function OrbitalGlobe({
     const gimbalRing = new THREE.Line(gimbalGeo, gimbalMat);
     scene.add(gimbalRing);
 
-    // 5. Volumetric 4-shell constellation swarm (~1,900 orbital points)
+    // 5. Volumetric 4-shell constellation swarm
     const swarmPositions = new Float32Array(swarm.length * 3);
     const swarmColors = new Float32Array(swarm.length * 3);
     const swarmVisible = new Float32Array(swarm.length);
@@ -787,7 +814,7 @@ export function OrbitalGlobe({
     groundPin.visible = false;
     scene.add(groundPin);
 
-    // 8. Optional User Observer Beacon (set from Train Sightings coordinates)
+    // 8. Optional User Observer Beacon
     const obsGroup = new THREE.Group();
     const obsPin = new THREE.Mesh(
       new THREE.SphereGeometry(0.016, 12, 10),
@@ -813,10 +840,14 @@ export function OrbitalGlobe({
       earthUniforms.uOceanNight.value.copy(palette.oceanNight);
       earthUniforms.uLandDay.value.copy(palette.landDay);
       earthUniforms.uLandNight.value.copy(palette.landNight);
-      earthUniforms.uCoastColor.value.copy(palette.coast);
+      earthUniforms.uShelfColor.value.copy(palette.shelf);
       earthUniforms.uGridColor.value.copy(palette.grid);
       earthUniforms.uRimColor.value.copy(palette.rim);
       earthUniforms.uNightLightColor.value.copy(palette.nightLight);
+
+      coastMat.color.copy(palette.coast);
+      coastMat.opacity = palette.isLight ? 0.68 : 0.65;
+      borderMat.color.copy(palette.border);
 
       atmosUniforms.uRimColor.value.copy(palette.rim);
       atmosUniforms.uIntensity.value = palette.isLight ? 0.3 : 0.76;
@@ -862,7 +893,7 @@ export function OrbitalGlobe({
     const ro = new ResizeObserver(resize);
     ro.observe(container);
 
-    // Raycasting for hover & click selection
+    // Raycasting
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
 
@@ -877,7 +908,7 @@ export function OrbitalGlobe({
       return (hits[0].object.userData?.catalogId as number) ?? null;
     };
 
-    // Multi-touch pinch zoom + single-pointer drag orbit
+    // Multi-touch pinch + pointer drag
     const activePointers = new Map<number, { x: number; y: number }>();
     let lastPinchDist: number | null = null;
 
@@ -912,7 +943,7 @@ export function OrbitalGlobe({
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         if (lastPinchDist != null) {
           const delta = (lastPinchDist - dist) * 0.008;
-          cam.targetDist = Math.max(1.5, Math.min(4.6, cam.targetDist + delta));
+          cam.targetDist = Math.max(1.32, Math.min(4.6, cam.targetDist + delta));
         }
         lastPinchDist = dist;
         return;
@@ -924,7 +955,9 @@ export function OrbitalGlobe({
         cam.lastX = event.clientX;
         cam.lastY = event.clientY;
         cam.movedPx += Math.hypot(dx, dy);
-        const sensitivity = 0.23 * (cam.dist / 3.0);
+        // Scale drag speed down when zoomed close to surface for precision panning
+        const altitudeFactor = Math.max(0.22, (cam.dist - 1.0) / 2.0);
+        const sensitivity = 0.24 * altitudeFactor;
         cam.targetLon -= dx * sensitivity;
         cam.targetLat = Math.max(-82, Math.min(82, cam.targetLat + dy * sensitivity));
         if (presetRef.current === "follow") setPreset("global");
@@ -958,13 +991,13 @@ export function OrbitalGlobe({
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
       const cam = camStateRef.current;
-      const step = Math.sign(event.deltaY) * Math.min(0.28, Math.abs(event.deltaY) * 0.0022);
-      cam.targetDist = Math.max(1.5, Math.min(4.6, cam.targetDist + step));
+      const step = Math.sign(event.deltaY) * Math.min(0.26, Math.abs(event.deltaY) * 0.002);
+      cam.targetDist = Math.max(1.32, Math.min(4.6, cam.targetDist + step));
     };
 
     const onDoubleClick = () => {
       const cam = camStateRef.current;
-      cam.targetDist = cam.targetDist > 2.45 ? 2.1 : 3.15;
+      cam.targetDist = cam.targetDist > 2.3 ? 1.9 : 3.15;
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -977,7 +1010,6 @@ export function OrbitalGlobe({
     let lastOrbitRefreshMs = -Infinity;
     let lastUiSyncPerf = 0;
     let frameId = 0;
-    let disposed = false;
 
     const rebuildOrbitalPaths = (simDate: Date) => {
       for (const item of satVisuals) {
@@ -1174,7 +1206,7 @@ export function OrbitalGlobe({
         obsGroup.visible = false;
       }
 
-      // Camera orbit smoothing + follow + graceful framing shift when right drawer opens
+      // Camera orbit smoothing + adaptive zoom detail
       const cam = camStateRef.current;
       if (presetRef.current === "follow" && selectedFix) {
         cam.targetLat = Math.max(-75, Math.min(75, selectedFix.lat));
@@ -1191,7 +1223,12 @@ export function OrbitalGlobe({
       cam.lat += (cam.targetLat - cam.lat) * lerp;
       cam.dist += (cam.targetDist - cam.dist) * lerp;
 
-      // Shift globe slightly left when the right-side drawer is open on desktop viewports
+      // Progressive detail when zoomed in: fade in 5° sub-grid & country borders
+      const zoomDetail = Math.max(0, Math.min(1, (2.6 - cam.dist) / 1.1));
+      earthUniforms.uZoomDetail.value = zoomDetail;
+      borderMat.opacity = (palette.isLight ? 0.22 : 0.16) + zoomDetail * 0.28;
+      coastMat.opacity = (palette.isLight ? 0.62 : 0.56) + zoomDetail * 0.24;
+
       const targetShift =
         drawerOpenRef.current && cam.viewportW >= 1024
           ? Math.min(240, cam.viewportW * 0.165)
@@ -1244,6 +1281,10 @@ export function OrbitalGlobe({
       earthTexture.dispose();
       earthGeo.dispose();
       earthMat.dispose();
+      coastLinesMesh?.geometry.dispose();
+      borderLinesMesh?.geometry.dispose();
+      coastMat.dispose();
+      borderMat.dispose();
       atmosGeo.dispose();
       atmosMat.dispose();
       starGeo.dispose();
@@ -1324,6 +1365,13 @@ export function OrbitalGlobe({
   }
 
   const isTimeShifted = Math.abs(simOffsetMs) > 5000 || speed !== 1;
+  const clockModeLabel = paused
+    ? "PAUSED"
+    : speed !== 1
+      ? `SIM ${speed}×`
+      : isTimeShifted
+        ? "SIM 1×"
+        : "LIVE";
 
   if (webglError) {
     return (
@@ -1355,7 +1403,7 @@ export function OrbitalGlobe({
             aria-hidden="true"
           />
           <span className="hud-mono" aria-live="off">
-            {isTimeShifted ? `SIM ${speed}×` : "LIVE"} · {clockText}
+            {clockModeLabel} · {clockText}
           </span>
         </div>
         <div className="hud-zoom-group" role="group" aria-label="Globe Zoom">
@@ -1387,7 +1435,7 @@ export function OrbitalGlobe({
         {topRightExtra}
       </div>
 
-      {/* Hover quick-tag when hovering an unselected spacecraft */}
+      {/* Hover quick-tag */}
       {hoveredTrack && hoveredTrack.catalogId !== selectedId ? (
         <div className="globe-hover-chip" aria-hidden="true">
           <span className="track-swatch" data-shell={hoveredTrack.shell} />
@@ -1488,7 +1536,7 @@ export function OrbitalGlobe({
         </aside>
       ) : null}
 
-      {/* Bottom orbital controls (shells, viewpoints, layers, time warp) */}
+      {/* Bottom orbital controls */}
       <div
         className={drawerOpen ? "globe-controls-bar is-shifted" : "globe-controls-bar"}
       >
