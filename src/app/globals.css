@@ -617,16 +617,18 @@ summary {
   border-right: 1px solid var(--line);
 }
 
-.theme-switcher button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+.theme-switcher .hud-icon-btn {
+  min-inline-size: 34px;
+  padding: 0;
 }
 
 .theme-switcher svg {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 0.95rem;
   height: 0.95rem;
-  display: block;
+  flex: none;
 }
 
 .omarchy-chip {
@@ -1923,6 +1925,7 @@ html.motion-paused .track-live-dot {
   .cockpit-masthead,
   .hud-pill,
   .hud-zoom-group,
+  .theme-switcher,
   .dock-group,
   .cockpit-nav,
   .cockpit-drawer,
