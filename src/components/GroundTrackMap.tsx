@@ -8,10 +8,10 @@ import {
   latToY,
   lonToX,
   type GroundTrack,
-  type LiveFix,
   type ShellId,
   type TrackSegment,
 } from "@/lib/groundTracks";
+import type { SatelliteTelemetry } from "@/lib/orbital3d";
 import { formatCount, formatUtcStamp } from "@/lib/format";
 import { pressProps } from "@/lib/press";
 
@@ -83,11 +83,20 @@ function PathSet({
   });
 }
 
-export function paintLive(root: HTMLElement, live: Record<number, LiveFix>) {
+export function paintLive(
+  root: HTMLElement,
+  live: Record<number, SatelliteTelemetry>,
+  simDate: Date = new Date(),
+  terminatorPath?: string,
+) {
   const clock = root.querySelector("[data-live-clock]");
   if (clock) {
-    const date = new Date();
-    clock.textContent = `Live · ${formatUtcStamp(date.toISOString())}`;
+    clock.textContent = `Live · ${formatUtcStamp(simDate.toISOString())}`;
+  }
+
+  if (terminatorPath) {
+    const night = root.querySelector<SVGPathElement>("[data-night-terminator]");
+    if (night) night.setAttribute("d", terminatorPath);
   }
 
   root.querySelectorAll<SVGGElement>("[data-sat]").forEach((node) => {
@@ -111,13 +120,28 @@ export function paintLive(root: HTMLElement, live: Record<number, LiveFix>) {
       : "…";
   });
 
+  root.querySelectorAll<HTMLElement>("[data-vel]").forEach((node) => {
+    const pos = live[Number(node.dataset.vel)];
+    node.textContent = pos ? `${pos.speedKmS.toFixed(2)}\u00a0km/s` : "…";
+  });
+
+  root.querySelectorAll<HTMLElement>("[data-lit]").forEach((node) => {
+    const pos = live[Number(node.dataset.lit)];
+    if (!pos) {
+      node.textContent = "…";
+      return;
+    }
+    node.textContent = pos.sunlit ? "☀ Sunlit" : "◐ Shadow";
+    node.dataset.state = pos.sunlit ? "sunlit" : "shadow";
+  });
+
   const label = root.querySelector<SVGTextElement>("[data-sat-label]");
   if (!label) return;
   const pos = live[Number(label.dataset.satLabel)];
   if (!pos) return;
   label.setAttribute(
     "x",
-    String(Math.min(328, Math.max(8, lonToX(pos.lon) + 5))),
+    String(Math.min(324, Math.max(8, lonToX(pos.lon) + 5))),
   );
   label.setAttribute(
     "y",
@@ -131,12 +155,14 @@ export const GroundTrackMap = memo(function GroundTrackMap({
   futures,
   selectedId,
   onSelect,
+  observer,
 }: {
   tracks: GroundTrack[];
   trails: Record<number, TrackSegment[]>;
   futures: Record<number, TrackSegment[]>;
   selectedId: number | null;
   onSelect: (catalogId: number | null) => void;
+  observer?: { lat: number; lon: number } | null;
 }) {
   const selected = tracks.find((track) => track.catalogId === selectedId);
   const clear = pressProps<SVGSVGElement>(() => onSelect(null));
@@ -146,10 +172,11 @@ export const GroundTrackMap = memo(function GroundTrackMap({
       <svg
         viewBox="0 0 360 180"
         role="img"
-        aria-label="Live equirectangular world map of Starlink ground tracks with current SGP4 motion"
+        aria-label="Live equirectangular world map of Starlink ground tracks with current SGP4 motion and real-time solar terminator"
         {...clear}
       >
         <Backdrop />
+        <path className="track-map-night" data-night-terminator d="" />
         <PathSet
           tracks={tracks}
           segmentsFor={(track) => track.segments}
@@ -174,6 +201,15 @@ export const GroundTrackMap = memo(function GroundTrackMap({
           onSelect={(id) => onSelect(id)}
           strokeWidth={(active) => (active ? 1.4 : 0.95)}
         />
+        {observer && Number.isFinite(observer.lat) && Number.isFinite(observer.lon) ? (
+          <g
+            className="track-map-observer"
+            transform={`translate(${lonToX(observer.lon)} ${latToY(observer.lat)})`}
+          >
+            <circle r="3.4" className="track-map-observer-ring" />
+            <circle r="1.4" className="track-map-observer-dot" />
+          </g>
+        ) : null}
         {tracks.map((track) => {
           const active = selectedId === track.catalogId;
           const dimmed = selectedId != null && !active;
@@ -219,11 +255,10 @@ export const GroundTrackMap = memo(function GroundTrackMap({
         ) : null}
       </svg>
       <figcaption>
-        Live SGP4 motion from the published GP set, not GPS. Solid recent trail
-        is the last 15{"\u00a0"}minutes; dashed is the next 8{"\u00a0"}minutes.
-        Colours are inclination shells. Land from Natural Earth 110m (public
-        domain). Click a track, or use Select in the table. Pause Motion stops
-        the looping trail animation.
+        Equirectangular 2D projection synced with the 3D globe above. Shaded region
+        shows Earth’s live night side. Solid trail is the last 15{"\u00a0"}min;
+        dashed is the next 8{"\u00a0"}min. Land from Natural Earth 110m (public
+        domain).
       </figcaption>
     </figure>
   );
