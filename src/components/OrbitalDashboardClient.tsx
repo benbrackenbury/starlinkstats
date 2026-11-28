@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GroundTrackPanel } from "@/components/GroundTrackPanel";
+import { MySkyPanel } from "@/components/MySkyPanel";
 import { Odometer } from "@/components/Odometer";
 import { OrbitalGlobe } from "@/components/OrbitalGlobe";
 import { OutlookPanel } from "@/components/OutlookPanel";
@@ -11,18 +12,40 @@ import { TrainSightingsPanel } from "@/components/TrainSightingsPanel";
 import { coverage, directToCell, finance, type Source } from "@/data/stats";
 import { formatCount, formatLaunchWhen, formatUtcDay } from "@/lib/format";
 import {
+  formatLat,
+  formatLon,
   SHELLS,
   type GroundTrackSet,
   type ShellId,
 } from "@/lib/groundTracks";
 import type { Census, LaunchLists } from "@/lib/live-stats";
 import type { SatelliteTelemetry } from "@/lib/orbital3d";
+import {
+  expandCompactOmm,
+  readStoredObserver,
+  satelliteMetaFromOmm,
+  writeStoredObserver,
+  type CompactSatTuple,
+  type ConstellationPayload,
+  type ObserverLocation,
+  type OverheadPayload,
+  type OverheadSatelliteSnapshot,
+  type SatelliteMeta,
+  type SkyFilterMode,
+} from "@/lib/observer";
 import { pressProps } from "@/lib/press";
 import { patchQuery } from "@/lib/query";
 
-type DrawerPanelId = "fleet" | "tracks" | "trains" | "launches" | "business";
+type DrawerPanelId =
+  | "mysky"
+  | "fleet"
+  | "tracks"
+  | "trains"
+  | "launches"
+  | "business";
 
-const NAV_PANELS: { id: DrawerPanelId; label: string; badge?: string }[] = [
+const NAV_PANELS: { id: DrawerPanelId; label: string }[] = [
+  { id: "mysky", label: "My Sky" },
   { id: "fleet", label: "Fleet & Shells" },
   { id: "tracks", label: "Ground Tracks" },
   { id: "trains", label: "Visible Trains" },
@@ -31,6 +54,9 @@ const NAV_PANELS: { id: DrawerPanelId; label: string; badge?: string }[] = [
 ];
 
 const HASH_TO_PANEL: Record<string, DrawerPanelId> = {
+  mysky: "mysky",
+  overhead: "mysky",
+  location: "mysky",
   version: "fleet",
   shells: "fleet",
   tracks: "tracks",
@@ -165,15 +191,45 @@ export function OrbitalDashboardClient({
 }) {
   const [shells, setShells] = useState<Record<ShellId, boolean>>(initialShells);
   const [selectedId, setSelectedId] = useState<number | null>(initialSat);
+  const [selectedCustomMeta, setSelectedCustomMeta] =
+    useState<SatelliteMeta | null>(null);
   const [paused, setPaused] = useState(false);
   const [activePanel, setActivePanel] = useState<DrawerPanelId | null>(null);
   const [hudExpanded, setHudExpanded] = useState(true);
-  const [observer, setObserver] = useState<{ lat: number; lon: number } | null>(null);
+  const [observer, setObserver] = useState<ObserverLocation | null>(null);
+  const [skyMode, setSkyMode] = useState<SkyFilterMode>("all");
+  const [showServiceBeams, setShowServiceBeams] = useState(true);
+  const [showServiceCone, setShowServiceCone] = useState(true);
+  const [flyToObserverSignal, setFlyToObserverSignal] = useState(0);
+  const [locating, setLocating] = useState(false);
+  const [geoError, setGeoError] = useState<string | null>(null);
+
+  // Live full-constellation sample + observer overhead catalog
+  const [constellationSats, setConstellationSats] = useState<CompactSatTuple[]>(
+    [],
+  );
+  const [catalogTotalCount, setCatalogTotalCount] = useState<number | null>(
+    null,
+  );
+  const [overheadSats, setOverheadSats] = useState<CompactSatTuple[]>([]);
+  const [overheadLoading, setOverheadLoading] = useState(false);
+  const [overheadError, setOverheadError] = useState<string | null>(null);
+  const [overheadMeta, setOverheadMeta] = useState<{
+    totalCatalogCount: number;
+    fetchedUtc: string;
+    sourceLabel: string;
+    sourceUrl: string;
+  } | null>(null);
+  const [overheadSnapshots, setOverheadSnapshots] = useState<
+    OverheadSatelliteSnapshot[]
+  >([]);
+  const [sunElevationDeg, setSunElevationDeg] = useState<number | null>(null);
+
   const [simDate, setSimDate] = useState<Date>(() => new Date());
   const liveRef = useRef<Record<number, SatelliteTelemetry>>({});
   const drawerBodyRef = useRef<HTMLDivElement>(null);
 
-  // Sync URL query params & deep-link hashes on mount
+  // Sync URL query params, saved observer location & deep-link hashes on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const sp = params.get("shells");
@@ -189,11 +245,111 @@ export function OrbitalDashboardClient({
     if (sat && Number.isFinite(Number(sat))) {
       setSelectedId(Number(sat));
     }
+
+    const qLat = params.get("lat") ?? initialLat;
+    const qLon = params.get("lon") ?? initialLon;
+    if (qLat && qLon) {
+      const latNum = Number(qLat);
+      const lonNum = Number(qLon);
+      if (
+        Number.isFinite(latNum) &&
+        Number.isFinite(lonNum) &&
+        latNum >= -90 &&
+        latNum <= 90 &&
+        lonNum >= -180 &&
+        lonNum <= 180
+      ) {
+        setObserver({ lat: latNum, lon: lonNum });
+      }
+    } else {
+      const saved = readStoredObserver();
+      if (saved) setObserver(saved);
+    }
+
     const hash = window.location.hash.replace(/^#/, "");
     if (hash && HASH_TO_PANEL[hash]) {
       setActivePanel(HASH_TO_PANEL[hash]);
     }
+  }, [initialLat, initialLon]);
+
+  // Load real live Starlink constellation sample (~1,600 real SGP4 craft)
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/constellation", { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: ConstellationPayload | null) => {
+        if (!payload?.sats) return;
+        setConstellationSats(payload.sats);
+        setCatalogTotalCount(payload.totalCatalogCount);
+      })
+      .catch(() => {
+        /* fallback swarm stays active if offline */
+      });
+    return () => controller.abort();
   }, []);
+
+  // Load ALL real overhead Starlink satellites whenever observer location changes (and refresh every 5 min)
+  useEffect(() => {
+    if (!observer) {
+      setOverheadSats([]);
+      setOverheadSnapshots([]);
+      setOverheadMeta(null);
+      setOverheadError(null);
+      setOverheadLoading(false);
+      setSkyMode("all");
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+
+    const loadOverhead = () => {
+      setOverheadLoading(true);
+      setOverheadError(null);
+      fetch(
+        `/api/overhead?lat=${encodeURIComponent(observer.lat)}&lon=${encodeURIComponent(observer.lon)}`,
+        { signal: controller.signal },
+      )
+        .then(async (res) => {
+          const body = (await res.json()) as OverheadPayload & { error?: string };
+          if (!res.ok) {
+            throw new Error(body.error || "Could not load overhead satellites.");
+          }
+          return body;
+        })
+        .then((payload) => {
+          if (!active) return;
+          setOverheadSats(payload.sats);
+          setOverheadMeta({
+            totalCatalogCount: payload.totalCatalogCount,
+            fetchedUtc: payload.fetchedUtc,
+            sourceLabel: payload.sourceLabel,
+            sourceUrl: payload.sourceUrl,
+          });
+          setCatalogTotalCount(payload.totalCatalogCount);
+          setOverheadLoading(false);
+        })
+        .catch((err) => {
+          if (!active || (err instanceof Error && err.name === "AbortError")) {
+            return;
+          }
+          setOverheadLoading(false);
+          setOverheadError(
+            err instanceof Error
+              ? err.message
+              : "Could not load overhead Starlink satellites.",
+          );
+        });
+    };
+
+    loadOverhead();
+    const timer = window.setInterval(loadOverhead, 5 * 60_000);
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [observer]);
 
   // Escape closes active drawer first, then clears satellite selection
   useEffect(() => {
@@ -203,13 +359,13 @@ export function OrbitalDashboardClient({
         setActivePanel(null);
       } else if (selectedId != null) {
         setSelectedId(null);
+        setSelectedCustomMeta(null);
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [activePanel, selectedId]);
 
-  // Reset drawer scroll position when switching tabs
   useEffect(() => {
     if (drawerBodyRef.current) {
       drawerBodyRef.current.scrollTop = 0;
@@ -231,6 +387,30 @@ export function OrbitalDashboardClient({
     return counts;
   }, [census.shells]);
 
+  // Resolve full SatelliteMeta for any selectedId (from custom selection, featured 12, overhead, or global sample)
+  const selectedMeta = useMemo<SatelliteMeta | null>(() => {
+    if (selectedId == null) return null;
+    if (selectedCustomMeta && selectedCustomMeta.catalogId === selectedId) {
+      return selectedCustomMeta;
+    }
+    const featured = groundTracks.tracks.find((t) => t.catalogId === selectedId);
+    if (featured) return satelliteMetaFromOmm(featured.omm);
+
+    const overheadMatch = overheadSats.find((t) => t[1] === selectedId);
+    if (overheadMatch) return satelliteMetaFromOmm(expandCompactOmm(overheadMatch));
+
+    const globalMatch = constellationSats.find((t) => t[1] === selectedId);
+    if (globalMatch) return satelliteMetaFromOmm(expandCompactOmm(globalMatch));
+
+    return null;
+  }, [
+    selectedId,
+    selectedCustomMeta,
+    groundTracks.tracks,
+    overheadSats,
+    constellationSats,
+  ]);
+
   const persist = useCallback(
     (nextShells: Record<ShellId, boolean>, sat: number | null) => {
       patchQuery({
@@ -240,6 +420,56 @@ export function OrbitalDashboardClient({
     },
     [],
   );
+
+  const updateObserver = useCallback(
+    (next: ObserverLocation | null, options?: { fly?: boolean }) => {
+      setObserver(next);
+      setGeoError(null);
+      writeStoredObserver(next);
+      patchQuery({
+        lat: next ? String(next.lat) : null,
+        lon: next ? String(next.lon) : null,
+      });
+      if (next && options?.fly !== false) {
+        setFlyToObserverSignal((n) => n + 1);
+      }
+    },
+    [],
+  );
+
+  const useDeviceLocation = useCallback(() => {
+    setGeoError(null);
+    if (!navigator.geolocation) {
+      setGeoError(
+        "This browser cannot share device location. Enter latitude and longitude in My Sky instead.",
+      );
+      setActivePanel("mysky");
+      return;
+    }
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const next: ObserverLocation = {
+          lat: Number(pos.coords.latitude.toFixed(4)),
+          lon: Number(pos.coords.longitude.toFixed(4)),
+          label: "My Location",
+        };
+        setLocating(false);
+        updateObserver(next, { fly: true });
+        setSkyMode("serving");
+      },
+      (err) => {
+        setLocating(false);
+        setGeoError(
+          err.code === err.PERMISSION_DENIED
+            ? "Location permission denied. Allow location access, or enter coordinates / choose a city preset below."
+            : "Could not read device location. Enter coordinates or pick a city preset below.",
+        );
+        setActivePanel("mysky");
+      },
+      { enableHighAccuracy: false, timeout: 10_000, maximumAge: 60_000 },
+    );
+  }, [updateObserver]);
 
   const toggleShell = useCallback(
     (shell: ShellId) => {
@@ -252,12 +482,37 @@ export function OrbitalDashboardClient({
     [persist, selectedId],
   );
 
-  const selectSat = useCallback(
+  const selectSatByMeta = useCallback(
+    (meta: SatelliteMeta | null) => {
+      const id = meta ? meta.catalogId : null;
+      setSelectedId(id);
+      setSelectedCustomMeta(meta);
+      if (meta && !shells[meta.shell]) {
+        const next = { ...shells, [meta.shell]: true };
+        setShells(next);
+        persist(next, id);
+      } else {
+        persist(shells, id);
+      }
+    },
+    [persist, shells],
+  );
+
+  const selectSatById = useCallback(
     (id: number | null) => {
+      if (id == null) {
+        selectSatByMeta(null);
+        return;
+      }
+      const track = groundTracks.tracks.find((t) => t.catalogId === id);
+      if (track) {
+        selectSatByMeta(satelliteMetaFromOmm(track.omm));
+        return;
+      }
       setSelectedId(id);
       persist(shells, id);
     },
-    [persist, shells],
+    [groundTracks.tracks, selectSatByMeta, persist, shells],
   );
 
   const isolateShellOnGlobe = useCallback(
@@ -268,25 +523,31 @@ export function OrbitalDashboardClient({
       setShells(next);
       persist(next, null);
       setSelectedId(null);
+      setSelectedCustomMeta(null);
       setActivePanel(null);
     },
     [persist],
   );
 
+  const focusSatIn3D = useCallback(
+    (meta: SatelliteMeta) => {
+      selectSatByMeta(meta);
+      setActivePanel(null);
+    },
+    [selectSatByMeta],
+  );
+
   const trackIn3D = useCallback(
     (id: number) => {
       const track = groundTracks.tracks.find((t) => t.catalogId === id);
-      if (track && !shells[track.shell]) {
-        const next = { ...shells, [track.shell]: true };
-        setShells(next);
-        persist(next, id);
+      if (track) {
+        focusSatIn3D(satelliteMetaFromOmm(track.omm));
       } else {
-        persist(shells, id);
+        selectSatById(id);
+        setActivePanel(null);
       }
-      setSelectedId(id);
-      setActivePanel(null);
     },
-    [groundTracks.tracks, shells, persist],
+    [groundTracks.tracks, focusSatIn3D, selectSatById],
   );
 
   const handleGlobeTick = useCallback(
@@ -296,9 +557,22 @@ export function OrbitalDashboardClient({
     [],
   );
 
+  const handleOverheadTick = useCallback(
+    (snapshots: OverheadSatelliteSnapshot[], nextSunEl: number | null) => {
+      setOverheadSnapshots(snapshots);
+      setSunElevationDeg(nextSunEl);
+    },
+    [],
+  );
+
   const togglePanel = useCallback((panel: DrawerPanelId) => {
     setActivePanel((current) => (current === panel ? null : panel));
   }, []);
+
+  const servingCount = useMemo(
+    () => overheadSnapshots.filter((s) => s.look.canServe).length,
+    [overheadSnapshots],
+  );
 
   const workingPct =
     census.totalInOrbit > 0
@@ -315,21 +589,37 @@ export function OrbitalDashboardClient({
           tracks={groundTracks.tracks}
           shellCounts={shellCounts}
           shells={shells}
+          constellationSats={constellationSats}
+          overheadSats={overheadSats}
           selectedId={selectedId}
-          onSelect={selectSat}
+          selectedMeta={selectedMeta}
+          onSelect={selectSatByMeta}
           onToggleShell={toggleShell}
           paused={paused}
           onTogglePause={() => setPaused((v) => !v)}
           drawerOpen={activePanel !== null}
           observer={observer}
+          skyMode={skyMode}
+          onSkyModeChange={setSkyMode}
+          showServiceBeams={showServiceBeams}
+          showServiceCone={showServiceCone}
+          flyToObserverSignal={flyToObserverSignal}
+          locating={locating}
+          onLocateMe={useDeviceLocation}
+          onOpenMySky={() => setActivePanel("mysky")}
           liveRef={liveRef}
           onTick={handleGlobeTick}
+          onOverheadTick={handleOverheadTick}
           topRightExtra={<ThemeSwitcher />}
         />
       </main>
 
       {/* Top-Left Floating Mission HUD */}
-      <header className={hudExpanded ? "cockpit-masthead" : "cockpit-masthead is-compact"}>
+      <header
+        className={
+          hudExpanded ? "cockpit-masthead" : "cockpit-masthead is-compact"
+        }
+      >
         <div className="masthead-top-row">
           <div className="masthead-brand">
             <span className="status-chip-dot" aria-hidden="true" />
@@ -341,7 +631,9 @@ export function OrbitalDashboardClient({
             type="button"
             className="hud-collapse-btn"
             aria-expanded={hudExpanded}
-            aria-label={hudExpanded ? "Collapse summary HUD" : "Expand summary HUD"}
+            aria-label={
+              hudExpanded ? "Collapse summary HUD" : "Expand summary HUD"
+            }
             {...pressProps(() => setHudExpanded((v) => !v))}
           >
             {hudExpanded ? "–" : "+"}
@@ -366,8 +658,8 @@ export function OrbitalDashboardClient({
         {hudExpanded ? (
           <>
             <p className="masthead-sub">
-              <strong>{formatCount(census.totalWorking)}</strong> working · compiled{" "}
-              {compiled}
+              <strong>{formatCount(census.totalWorking)}</strong> working ·
+              compiled {compiled}
             </p>
             <div className="tick-ruler" aria-hidden="true">
               {shareTicks.flatMap((group, gi) => {
@@ -395,17 +687,40 @@ export function OrbitalDashboardClient({
               <span>
                 <i className="tick tick-v3" aria-hidden="true" /> V3
               </span>
-              <span className="legend-hint">· Click craft to inspect</span>
+              <span className="legend-hint">· Click any sat to inspect</span>
             </p>
+
+            {observer ? (
+              <button
+                type="button"
+                className="masthead-observer-pill"
+                aria-label="Open My Sky overhead and serving satellites panel"
+                {...pressProps(() => setActivePanel("mysky"))}
+              >
+                <span className="observer-pin-dot" aria-hidden="true" />
+                <span className="masthead-observer-coords">
+                  {observer.label
+                    ? observer.label
+                    : `${formatLat(observer.lat)} ${formatLon(observer.lon)}`}
+                </span>
+                <span className="masthead-observer-serve">
+                  {overheadLoading && servingCount === 0
+                    ? "Scanning…"
+                    : `${servingCount} serving`}
+                </span>
+              </button>
+            ) : null}
+
             <p className="masthead-method">
-              Ambient swarm shows McDowell’s 4-shell proportions; highlighted rings
-              &amp; 12 craft are live CelesTrak SGP4 propagations.
+              {catalogTotalCount
+                ? `Live CelesTrak SGP4 positions across ${formatCount(catalogTotalCount)} catalogued craft. Click any individual satellite for orbital telemetry.`
+                : "Live CelesTrak SGP4 propagations across 4 inclination shells. Click any craft to inspect."}
             </p>
           </>
         ) : null}
       </header>
 
-      {/* Floating Module Navigation Dock (Bottom-Left on desktop, Top/Bottom on mobile) */}
+      {/* Floating Module Navigation Dock */}
       <nav id="cockpit-nav" className="cockpit-nav" aria-label="Dashboard Panels">
         <button
           type="button"
@@ -427,6 +742,9 @@ export function OrbitalDashboardClient({
               {...pressProps(() => togglePanel(item.id))}
             >
               {item.label}
+              {item.id === "mysky" && observer && servingCount > 0 ? (
+                <span className="nav-pill-badge">{servingCount}</span>
+              ) : null}
             </button>
           );
         })}
@@ -470,6 +788,36 @@ export function OrbitalDashboardClient({
           </div>
 
           <div className="drawer-body" ref={drawerBodyRef}>
+            {activePanel === "mysky" ? (
+              <MySkyPanel
+                observer={observer}
+                onObserverChange={(next) => updateObserver(next)}
+                onFlyToObserver={() => setFlyToObserverSignal((n) => n + 1)}
+                skyMode={skyMode}
+                onSkyModeChange={(nextMode) => {
+                  setSkyMode(nextMode);
+                  if (observer && nextMode !== "all") {
+                    setFlyToObserverSignal((n) => n + 1);
+                  }
+                }}
+                showServiceBeams={showServiceBeams}
+                onToggleServiceBeams={() => setShowServiceBeams((v) => !v)}
+                showServiceCone={showServiceCone}
+                onToggleServiceCone={() => setShowServiceCone((v) => !v)}
+                overheadLoading={overheadLoading}
+                overheadError={overheadError}
+                overheadMeta={overheadMeta}
+                overheadSats={overheadSnapshots}
+                sunElevationDeg={sunElevationDeg}
+                selectedId={selectedId}
+                onSelectSat={selectSatByMeta}
+                onFocusSatIn3D={focusSatIn3D}
+                locating={locating}
+                geoError={geoError}
+                onUseDeviceLocation={useDeviceLocation}
+              />
+            ) : null}
+
             {activePanel === "fleet" ? (
               <div className="drawer-stack">
                 <section id="version" className="drawer-section">
@@ -494,7 +842,9 @@ export function OrbitalDashboardClient({
                                 className={`version-pip tick-${row.id}`}
                                 aria-hidden="true"
                               />
-                              <span className="version-card-name">{row.name}</span>
+                              <span className="version-card-name">
+                                {row.name}
+                              </span>
                               <span className="version-share-pill">
                                 {share.toFixed(1)}%
                               </span>
@@ -511,8 +861,8 @@ export function OrbitalDashboardClient({
                             />
                           </div>
                           <div className="version-card-foot">
-                            {formatCount(row.working)} working ({health.toFixed(1)}
-                            %)
+                            {formatCount(row.working)} working (
+                            {health.toFixed(1)}%)
                           </div>
                           {row.note ? (
                             <p className="version-card-note">{row.note}</p>
@@ -553,7 +903,7 @@ export function OrbitalDashboardClient({
                       selectedId={selectedId}
                       paused={paused}
                       onToggleShell={toggleShell}
-                      onSelectSat={selectSat}
+                      onSelectSat={selectSatById}
                       onTogglePause={() => setPaused((v) => !v)}
                       onTrackIn3D={trackIn3D}
                       liveRef={liveRef}
@@ -562,8 +912,8 @@ export function OrbitalDashboardClient({
                     />
                   ) : (
                     <p className="note">
-                      Unavailable: SGP4 did not return positions for the stored GP
-                      sets.
+                      Unavailable: SGP4 did not return positions for the stored
+                      GP sets.
                     </p>
                   )}
                   <SourceLine
@@ -582,14 +932,17 @@ export function OrbitalDashboardClient({
                   <h3>Visible Satellite Trains</h3>
                   <p className="sub">
                     Times when a recent launch is still a string of lights: dark
-                    sky, satellites in sunlight, at least 20° up, three or more in
-                    the same pass. Your coordinates also place a rose beacon on the
-                    3D globe.
+                    sky, satellites in sunlight, at least 20° up, three or more
+                    in the same pass. Your coordinates also sync with My Sky and
+                    the 3D globe beacon.
                   </p>
                   <TrainSightingsPanel
                     initialLat={initialLat}
                     initialLon={initialLon}
-                    onObserverChange={setObserver}
+                    observer={observer}
+                    onObserverChange={(next) =>
+                      updateObserver(next, { fly: false })
+                    }
                   />
                 </section>
               </div>
@@ -641,8 +994,8 @@ export function OrbitalDashboardClient({
                   </p>
                   <p className="note">
                     Prospectus reporting: {coverage.prospectus}. A country-level
-                    list from SpaceX is not published as a static table; check the
-                    map for current service areas.
+                    list from SpaceX is not published as a static table; check
+                    the map for current service areas.
                   </p>
                   <SourceLine {...coverage.sourceOfficial} />
                   <SourceLine {...coverage.sourceProspectus} />

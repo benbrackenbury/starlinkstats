@@ -675,7 +675,10 @@ summary {
   top: calc(max(0.9rem, env(safe-area-inset-top)) + 3rem);
   right: max(0.9rem, env(safe-area-inset-right));
   z-index: 19;
-  width: min(296px, calc(100vw - 1.8rem));
+  width: min(326px, calc(100vw - 1.8rem));
+  max-height: calc(100dvh - 10.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--drawer-glass);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
@@ -690,6 +693,7 @@ summary {
   top: auto;
   left: max(0.9rem, env(safe-area-inset-left));
   bottom: calc(max(0.9rem, env(safe-area-inset-bottom)) + 6.4rem);
+  max-height: calc(100dvh - 20rem);
 }
 
 .telemetry-head {
@@ -1872,6 +1876,685 @@ tbody td .note { grid-column: 2; margin: 0.08rem 0 0; font-size: 0.72rem; }
 }
 
 /* =========================================================
+   MY SKY, OBSERVER LOCATION & ENHANCED SATELLITE INSPECTOR
+   ========================================================= */
+
+.observer-pin-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f43f5e;
+  box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.24);
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.masthead-observer-pill {
+  appearance: none;
+  width: 100%;
+  margin-top: 0.55rem;
+  padding: 0.36rem 0.62rem;
+  border-radius: 0.68rem;
+  border: 1px solid color-mix(in oklab, var(--shell-53) 38%, var(--line));
+  background: color-mix(in oklab, var(--shell-53) 10%, var(--bar));
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 0.48rem;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  font-size: 0.72rem;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.masthead-observer-pill:hover {
+  border-color: color-mix(in oklab, var(--shell-53) 64%, var(--line));
+  background: color-mix(in oklab, var(--shell-53) 16%, var(--bar));
+}
+
+.masthead-observer-coords {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.masthead-observer-serve {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.67rem;
+  color: var(--shell-53);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nav-pill-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline-start: 0.38rem;
+  padding: 0.04rem 0.4rem;
+  border-radius: 999px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.66rem;
+  font-weight: 600;
+  background: color-mix(in oklab, var(--shell-53) 22%, var(--bar));
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-pill.is-active .nav-pill-badge {
+  background: color-mix(in oklab, var(--accent-ink) 20%, transparent);
+  color: var(--accent-ink);
+}
+
+.hud-chip.is-serving {
+  background: color-mix(in oklab, var(--shell-53) 22%, var(--bar));
+  border-color: color-mix(in oklab, var(--shell-53) 56%, var(--line));
+  color: var(--ink);
+}
+
+.hud-chip.is-sunlit {
+  background: color-mix(in oklab, var(--sunlit) 20%, var(--bar));
+  border-color: color-mix(in oklab, var(--sunlit) 52%, var(--line));
+  color: var(--ink);
+}
+
+.hud-chip.is-location {
+  color: var(--ink);
+}
+
+.dtc-badge {
+  display: inline-block;
+  margin-inline-start: 0.38rem;
+  padding: 0.06rem 0.34rem;
+  border-radius: 999px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  vertical-align: middle;
+  background: color-mix(in oklab, var(--shell-97) 20%, var(--bar));
+  border: 1px solid color-mix(in oklab, var(--shell-97) 48%, var(--line));
+  color: var(--ink);
+}
+
+.telemetry-status-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.42rem 0.62rem;
+  margin-bottom: 0.68rem;
+  border-radius: 0.65rem;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.7rem;
+  font-weight: 500;
+  border: 1px solid var(--line);
+  background: var(--bar);
+  color: var(--ink);
+}
+
+.telemetry-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+
+.telemetry-status-banner.is-primary,
+.telemetry-status-banner.is-serving {
+  border-color: color-mix(in oklab, var(--shell-53) 50%, var(--line));
+  background: color-mix(in oklab, var(--shell-53) 14%, var(--bar));
+}
+
+.telemetry-status-banner.is-primary .telemetry-status-dot,
+.telemetry-status-banner.is-serving .telemetry-status-dot {
+  background: var(--shell-53);
+}
+
+.telemetry-status-banner.is-sunlit {
+  border-color: color-mix(in oklab, var(--sunlit) 50%, var(--line));
+  background: color-mix(in oklab, var(--sunlit) 14%, var(--bar));
+}
+
+.telemetry-status-banner.is-sunlit .telemetry-status-dot {
+  background: var(--sunlit);
+}
+
+.telemetry-status-banner.is-overhead {
+  border-color: color-mix(in oklab, var(--accent-glow) 45%, var(--line));
+  background: color-mix(in oklab, var(--accent-glow) 11%, var(--bar));
+}
+
+.telemetry-status-banner.is-overhead .telemetry-status-dot {
+  background: var(--accent-glow);
+}
+
+.telemetry-status-banner.is-below {
+  color: var(--muted);
+}
+
+.telemetry-epoch {
+  margin: -0.25rem 0 0.65rem;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+
+/* My Sky Drawer Panel */
+
+.observer-banner {
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: 0.85rem;
+  padding: 0.72rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.observer-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.observer-coords {
+  margin: 0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.84rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.observer-sky-note {
+  margin: 0.12rem 0 0;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.observer-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.38rem;
+}
+
+.mysky-form {
+  margin-bottom: 0.6rem;
+}
+
+.field-hint {
+  display: block;
+  font-size: 0.7rem;
+  color: var(--muted);
+  margin-bottom: 0.12rem;
+}
+
+.field-error {
+  margin: 0.25rem 0 0;
+  font-size: 0.75rem;
+  color: var(--live);
+  font-weight: 500;
+}
+
+.sight-field input:is(:user-invalid, .user-invalid-fallback) {
+  border-color: var(--live);
+  background: color-mix(in oklab, var(--live) 8%, var(--bg));
+}
+
+.quick-cities {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+}
+
+.quick-cities-label {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.68rem;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sky-mode-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.sky-mode-radios {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.42rem;
+}
+
+.sky-mode-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.58rem 0.75rem;
+  border-radius: 0.78rem;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.sky-mode-option:hover {
+  border-color: var(--line-strong);
+}
+
+.sky-mode-option.is-active {
+  border-color: color-mix(in oklab, var(--accent-glow) 55%, var(--line));
+  background: color-mix(in oklab, var(--accent-glow) 11%, var(--bar));
+}
+
+.sky-mode-option input[type="radio"] {
+  margin-top: 0.18rem;
+  accent-color: var(--accent-glow);
+  flex-shrink: 0;
+}
+
+.sky-mode-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+}
+
+.sky-mode-copy strong {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sky-mode-copy span {
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.sky-toggle-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+}
+
+.sky-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.52rem;
+  font-size: 0.8rem;
+  color: var(--ink);
+  cursor: pointer;
+  min-block-size: 28px;
+}
+
+.sky-checkbox-label input[type="checkbox"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--accent-glow);
+  cursor: pointer;
+}
+
+.mysky-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.mysky-loading progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--accent-glow);
+}
+
+.mysky-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.65rem;
+}
+
+@container (max-width: 420px) {
+  .mysky-metrics {
+    grid-template-columns: 1fr;
+  }
+}
+
+.mysky-metric-card {
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: 0.78rem;
+  padding: 0.62rem 0.72rem;
+}
+
+.mysky-metric-card.is-serving {
+  border-color: color-mix(in oklab, var(--shell-53) 42%, var(--line));
+  background: color-mix(in oklab, var(--shell-53) 8%, var(--bar));
+}
+
+.mysky-metric-card.is-visible {
+  border-color: color-mix(in oklab, var(--sunlit) 38%, var(--line));
+}
+
+.mysky-metric-card .sub {
+  margin: 0.22rem 0 0;
+  font-size: 0.71rem;
+}
+
+/* Live All-Sky Polar Dome */
+
+.sky-dome-figure {
+  margin: 0.85rem 0;
+  padding: 0.75rem 0.75rem 0.65rem;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  border-radius: 0.9rem;
+}
+
+.sky-dome-svg {
+  display: block;
+  width: 100%;
+  max-width: 248px;
+  height: auto;
+  margin: 0 auto;
+}
+
+.sky-dome-bg {
+  fill: color-mix(in oklab, var(--bg) 78%, var(--card));
+}
+
+.sky-dome-serving-fill {
+  fill: color-mix(in oklab, var(--shell-53) 12%, transparent);
+}
+
+.sky-dome-ring {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-width: 0.85;
+}
+
+.sky-dome-ring.is-mask10 {
+  stroke-dasharray: 2 3;
+  stroke-opacity: 0.55;
+}
+
+.sky-dome-ring.is-serving {
+  stroke: var(--shell-53);
+  stroke-width: 1.15;
+  stroke-dasharray: 3.2 2.2;
+}
+
+.sky-dome-ring.is-inner {
+  stroke-dasharray: 1.5 3;
+  stroke-opacity: 0.45;
+}
+
+.sky-dome-cross {
+  stroke: var(--line);
+  stroke-width: 0.7;
+}
+
+.sky-dome-deg {
+  fill: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 6.5px;
+}
+
+.sky-dome-deg.is-serving {
+  fill: var(--shell-53);
+  font-weight: 600;
+}
+
+.sky-dome-cardinal {
+  fill: var(--muted);
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 8.5px;
+  font-weight: 600;
+}
+
+.sky-dome-sat {
+  cursor: pointer;
+}
+
+.sky-dome-sat.is-dim {
+  opacity: 0.24;
+}
+
+.sky-dome-dot.is-primary {
+  fill: #6ee7b7;
+  stroke: var(--bg);
+  stroke-width: 0.8;
+}
+
+.sky-dome-dot.is-serving {
+  fill: var(--shell-53);
+}
+
+.sky-dome-dot.is-sunlit {
+  fill: var(--sunlit);
+}
+
+.sky-dome-dot.is-overhead {
+  fill: var(--muted);
+}
+
+.sky-dome-dot.is-selected {
+  fill: var(--accent);
+  stroke: var(--accent-glow);
+  stroke-width: 1.1;
+}
+
+.sky-dome-primary-ring {
+  fill: none;
+  stroke: var(--shell-53);
+  stroke-width: 1.1;
+  opacity: 0.9;
+}
+
+.sky-dome-select-ring {
+  fill: none;
+  stroke: var(--accent-glow);
+  stroke-width: 1.3;
+}
+
+.sky-dome-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.35rem 0.8rem;
+  margin-top: 0.55rem;
+  font-size: 0.71rem;
+  color: var(--muted);
+}
+
+.sky-dot-key {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  margin-inline-end: 0.28rem;
+  vertical-align: middle;
+}
+
+.sky-dot-key.is-serving { background: var(--shell-53); }
+.sky-dot-key.is-sunlit { background: var(--sunlit); }
+.sky-dot-key.is-overhead { background: var(--muted); }
+
+/* Primary Serving Candidate Callout */
+
+.primary-serve-callout {
+  background: color-mix(in oklab, var(--shell-53) 10%, var(--bar));
+  border: 1px solid color-mix(in oklab, var(--shell-53) 44%, var(--line));
+  border-radius: 0.85rem;
+  padding: 0.7rem 0.82rem;
+  margin-top: 0.75rem;
+}
+
+.primary-serve-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.42rem;
+}
+
+.primary-serve-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.primary-serve-name {
+  margin: 0;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.primary-serve-sub {
+  margin: 0.14rem 0 0;
+  font-size: 0.73rem;
+  color: var(--muted);
+}
+
+.serve-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.06rem 0.42rem;
+  border-radius: 999px;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  background: color-mix(in oklab, var(--shell-53) 16%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--shell-53) 44%, var(--line));
+  color: var(--ink);
+}
+
+.serve-badge.is-primary {
+  background: var(--shell-53);
+  border-color: var(--shell-53);
+  color: #04120c;
+}
+
+.serve-badge.is-sunlit {
+  background: color-mix(in oklab, var(--sunlit) 18%, var(--card));
+  border-color: color-mix(in oklab, var(--sunlit) 48%, var(--line));
+}
+
+/* Overhead Satellites Search & List */
+
+.mysky-search-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.52rem;
+  margin-bottom: 0.7rem;
+}
+
+.mysky-filter-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+}
+
+.track-legend-btn.is-active-pill {
+  background: color-mix(in oklab, var(--accent-glow) 18%, var(--bar));
+  border-color: color-mix(in oklab, var(--accent-glow) 50%, var(--line));
+  font-weight: 600;
+}
+
+.mysky-search-field input {
+  width: 100%;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.84rem;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  min-block-size: 36px;
+  padding: 0.36rem 0.82rem;
+}
+
+.sat-rank-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+}
+
+.sat-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.58rem;
+  border-radius: 0.76rem;
+  background: var(--bar);
+  border: 1px solid var(--line);
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.sat-rank-row.is-selected {
+  border-color: color-mix(in oklab, var(--accent-glow) 58%, var(--line));
+  background: color-mix(in oklab, var(--accent-glow) 13%, var(--bar));
+}
+
+.sat-rank-select {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  padding: 0.1rem 0;
+  display: flex;
+  align-items: center;
+  gap: 0.52rem;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sat-rank-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+}
+
+.sat-rank-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.32rem;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.78rem;
+}
+
+.sat-rank-meta {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.69rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mysky-more-btn {
+  margin-top: 0.55rem;
+  width: 100%;
+  min-block-size: 34px;
+}
+
+/* =========================================================
    MOTION, FORCED COLORS & RESPONSIVE MOBILE SHEET
    ========================================================= */
 
@@ -1932,14 +2615,22 @@ html.motion-paused .track-live-dot {
   .globe-telemetry-card,
   .version-card,
   .shell-card,
-  .task-row {
+  .task-row,
+  .observer-banner,
+  .mysky-metric-card,
+  .primary-serve-callout,
+  .sat-rank-row,
+  .sky-mode-option,
+  .masthead-observer-pill {
     border: 1px solid CanvasText;
     box-shadow: none;
   }
 
   .hud-chip.is-active,
   .nav-pill.is-active,
-  .gooey button.is-active {
+  .gooey button.is-active,
+  .sky-mode-option.is-active,
+  .sat-rank-row.is-selected {
     outline: 2px solid Highlight;
   }
 }
@@ -1950,6 +2641,12 @@ html.motion-paused .track-live-dot {
   .nav-pill,
   .mini-action-btn {
     min-block-size: 36px;
+  }
+
+  .sight-field input,
+  .mysky-search-field input {
+    font-size: max(1rem, 1em);
+    min-block-size: 44px;
   }
 }
 
@@ -2066,5 +2763,6 @@ html.motion-paused .track-live-dot {
     right: max(0.75rem, env(safe-area-inset-right));
     bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 6.9rem);
     width: auto;
+    max-height: min(52dvh, 380px);
   }
 }

@@ -78,18 +78,24 @@ function SkyRadarPlot({ train }: { train: TrainSighting }) {
 export function TrainSightingsPanel({
   initialLat = "",
   initialLon = "",
+  observer,
   onObserverChange,
 }: {
   initialLat?: string;
   initialLon?: string;
+  observer?: { lat: number; lon: number } | null;
   onObserverChange?: (coords: { lat: number; lon: number } | null) => void;
 }) {
   const latId = useId();
   const lonId = useId();
   const form = useRef<HTMLFormElement>(null);
   const inflight = useRef(false);
-  const [lat, setLat] = useState(initialLat);
-  const [lon, setLon] = useState(initialLon);
+  const [lat, setLat] = useState(
+    observer ? String(observer.lat) : initialLat,
+  );
+  const [lon, setLon] = useState(
+    observer ? String(observer.lon) : initialLon,
+  );
   const [geoError, setGeoError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -134,13 +140,16 @@ export function TrainSightingsPanel({
       initialLat && initialLon
         ? { lat: Number(initialLat), lon: Number(initialLon) }
         : null;
-    const stored = fromUrl?.lat != null && Number.isFinite(fromUrl.lat)
-      ? fromUrl
-      : readStoredCoords();
+    const stored =
+      observer && Number.isFinite(observer.lat) && Number.isFinite(observer.lon)
+        ? observer
+        : fromUrl?.lat != null && Number.isFinite(fromUrl.lat)
+          ? fromUrl
+          : readStoredCoords();
     if (stored && Number.isFinite(stored.lat) && Number.isFinite(stored.lon)) {
       setLat(String(stored.lat));
       setLon(String(stored.lon));
-      onObserverChange?.(stored);
+      if (!observer) onObserverChange?.(stored);
     }
 
     const node = form.current;
@@ -155,9 +164,16 @@ export function TrainSightingsPanel({
     );
     io.observe(node);
     return () => io.disconnect();
-    // seed once from URL or localStorage
+    // seed once from observer, URL or localStorage
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (observer && Number.isFinite(observer.lat) && Number.isFinite(observer.lon)) {
+      setLat(String(observer.lat));
+      setLon(String(observer.lon));
+    }
+  }, [observer]);
 
   useEffect(() => {
     if (error || geoError) errorRef.current?.focus();
