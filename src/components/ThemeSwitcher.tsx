@@ -106,6 +106,15 @@ export function ThemeSwitcher() {
     applyTheme(next);
   }
 
+  function cycleTheme() {
+    const next: Record<ThemePref, ThemePref> = {
+      light: "dark",
+      dark: "system",
+      system: "light",
+    };
+    choose(next[pref]);
+  }
+
   if (omarchyName) {
     return (
       <p className="omarchy-chip" title="Following your Omarchy desktop theme">
@@ -114,24 +123,21 @@ export function ThemeSwitcher() {
     );
   }
 
+  const current = OPTIONS.find((option) => option.value === pref) ?? OPTIONS[2];
+  const Icon = current.icon;
+  const next = OPTIONS[(OPTIONS.indexOf(current) + 1) % OPTIONS.length];
+
   return (
-    <div className="gooey theme-switcher" role="group" aria-label="Colour Theme">
-      {OPTIONS.map((option) => {
-        const Icon = option.icon;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            className={pref === option.value ? "is-active" : undefined}
-            aria-label={option.label}
-            aria-pressed={pref === option.value}
-            title={option.label}
-            {...pressProps(() => choose(option.value))}
-          >
-            <Icon />
-          </button>
-        );
-      })}
+    <div className="hud-zoom-group theme-switcher">
+      <button
+        type="button"
+        className="hud-icon-btn"
+        aria-label={`Theme is ${current.label}. Switch to ${next.label}`}
+        title={`Theme: ${current.label}`}
+        {...pressProps(cycleTheme)}
+      >
+        <Icon />
+      </button>
     </div>
   );
 }

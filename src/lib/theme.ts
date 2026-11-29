@@ -3,8 +3,8 @@ export type ResolvedTheme = "light" | "dark";
 
 export const THEME_KEY = "starlink-theme";
 export const THEME_BG: Record<ResolvedTheme, string> = {
-  light: "#f6f6f6",
-  dark: "#101010",
+  light: "#f2f4f7",
+  dark: "#060910",
 };
 
 export type OmarchyApi = {

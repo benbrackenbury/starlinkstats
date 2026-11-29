@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { SightingResult } from "@/lib/sightings";
+import { useEffect, useId, useRef, useState } from "react";
+import type { SightingResult, TrainSighting } from "@/lib/sightings";
 import { formatLocalWhen, formatUtcStamp } from "@/lib/format";
 import { pressProps } from "@/lib/press";
 import { patchQuery } from "@/lib/query";
@@ -22,17 +22,80 @@ function readStoredCoords() {
   return null;
 }
 
+function parseAzimuthDeg(bearingText: string): number {
+  const match = bearingText.match(/\((\d+)°\)/);
+  return match ? Number(match[1]) : 0;
+}
+
+function polarPoint(azDeg: number, elDeg: number, radius = 26) {
+  // 0° elevation = outer horizon circle (r=radius), 90° = center zenith (r=0)
+  const r = radius * (1 - Math.max(0, Math.min(90, elDeg)) / 90);
+  const rad = ((azDeg - 90) * Math.PI) / 180;
+  return {
+    x: 32 + r * Math.cos(rad),
+    y: 32 + r * Math.sin(rad),
+  };
+}
+
+function SkyRadarPlot({ train }: { train: TrainSighting }) {
+  const startAz = parseAzimuthDeg(train.appears);
+  const peakAz = parseAzimuthDeg(train.highest);
+  const endAz = parseAzimuthDeg(train.disappears);
+
+  const p0 = polarPoint(startAz, 10);
+  const p1 = polarPoint(peakAz, train.maxElevationDeg);
+  const p2 = polarPoint(endAz, 10);
+
+  // Quadratic curve passing near peak point
+  const ctrlX = 2 * p1.x - 0.5 * (p0.x + p2.x);
+  const ctrlY = 2 * p1.y - 0.5 * (p0.y + p2.y);
+
+  return (
+    <svg
+      className="sky-radar"
+      viewBox="0 0 64 64"
+      role="img"
+      aria-label={`Sky path from ${train.appears} peaking at ${train.maxElevationDeg}° ${train.highest} to ${train.disappears}`}
+    >
+      <circle cx="32" cy="32" r="26" className="sky-radar-ring" />
+      <circle cx="32" cy="32" r="17.3" className="sky-radar-ring is-inner" />
+      <circle cx="32" cy="32" r="8.6" className="sky-radar-ring is-inner" />
+      <line x1="32" y1="6" x2="32" y2="58" className="sky-radar-cross" />
+      <line x1="6" y1="32" x2="58" y2="32" className="sky-radar-cross" />
+      <text x="32" y="5" textAnchor="middle" className="sky-radar-cardinal">
+        N
+      </text>
+      <path
+        d={`M${p0.x.toFixed(1)} ${p0.y.toFixed(1)} Q${ctrlX.toFixed(1)} ${ctrlY.toFixed(1)} ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`}
+        className="sky-radar-arc"
+      />
+      <circle cx={p0.x} cy={p0.y} r="2" className="sky-radar-start" />
+      <circle cx={p1.x} cy={p1.y} r="2.7" className="sky-radar-peak" />
+    </svg>
+  );
+}
+
 export function TrainSightingsPanel({
   initialLat = "",
   initialLon = "",
+  observer,
+  onObserverChange,
 }: {
   initialLat?: string;
   initialLon?: string;
+  observer?: { lat: number; lon: number } | null;
+  onObserverChange?: (coords: { lat: number; lon: number } | null) => void;
 }) {
+  const latId = useId();
+  const lonId = useId();
   const form = useRef<HTMLFormElement>(null);
   const inflight = useRef(false);
-  const [lat, setLat] = useState(initialLat);
-  const [lon, setLon] = useState(initialLon);
+  const [lat, setLat] = useState(
+    observer ? String(observer.lat) : initialLat,
+  );
+  const [lon, setLon] = useState(
+    observer ? String(observer.lon) : initialLon,
+  );
   const [geoError, setGeoError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -77,12 +140,16 @@ export function TrainSightingsPanel({
       initialLat && initialLon
         ? { lat: Number(initialLat), lon: Number(initialLon) }
         : null;
-    const stored = fromUrl?.lat != null && Number.isFinite(fromUrl.lat)
-      ? fromUrl
-      : readStoredCoords();
+    const stored =
+      observer && Number.isFinite(observer.lat) && Number.isFinite(observer.lon)
+        ? observer
+        : fromUrl?.lat != null && Number.isFinite(fromUrl.lat)
+          ? fromUrl
+          : readStoredCoords();
     if (stored && Number.isFinite(stored.lat) && Number.isFinite(stored.lon)) {
       setLat(String(stored.lat));
       setLon(String(stored.lon));
+      if (!observer) onObserverChange?.(stored);
     }
 
     const node = form.current;
@@ -97,9 +164,16 @@ export function TrainSightingsPanel({
     );
     io.observe(node);
     return () => io.disconnect();
-    // seed once from URL or localStorage
+    // seed once from observer, URL or localStorage
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    if (observer && Number.isFinite(observer.lat) && Number.isFinite(observer.lon)) {
+      setLat(String(observer.lat));
+      setLon(String(observer.lon));
+    }
+  }, [observer]);
 
   useEffect(() => {
     if (error || geoError) errorRef.current?.focus();
@@ -108,10 +182,15 @@ export function TrainSightingsPanel({
   function saveCoords(nextLat: number, nextLon: number) {
     setLat(String(nextLat));
     setLon(String(nextLon));
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify({ lat: nextLat, lon: nextLon }),
-    );
+    onObserverChange?.({ lat: nextLat, lon: nextLon });
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ lat: nextLat, lon: nextLon }),
+      );
+    } catch {
+      /* ignore quota / private mode */
+    }
     patchQuery({ lat: String(nextLat), lon: String(nextLon) });
   }
 
@@ -160,9 +239,10 @@ export function TrainSightingsPanel({
           submitForm();
         }}
       >
-        <label>
-          Latitude
+        <div className="sight-field">
+          <label htmlFor={latId}>Latitude</label>
           <input
+            id={latId}
             type="number"
             name="lat"
             inputMode="decimal"
@@ -172,14 +252,15 @@ export function TrainSightingsPanel({
             min={-90}
             max={90}
             required
-            placeholder="51.5074…"
+            placeholder="51.5074"
             value={lat}
             onChange={(event) => setLat(event.target.value)}
           />
-        </label>
-        <label>
-          Longitude
+        </div>
+        <div className="sight-field">
+          <label htmlFor={lonId}>Longitude</label>
           <input
+            id={lonId}
             type="number"
             name="lon"
             inputMode="decimal"
@@ -189,11 +270,11 @@ export function TrainSightingsPanel({
             min={-180}
             max={180}
             required
-            placeholder="-0.1278…"
+            placeholder="-0.1278"
             value={lon}
             onChange={(event) => setLon(event.target.value)}
           />
-        </label>
+        </div>
         <div className="sight-actions">
           <button
             type="button"
@@ -234,25 +315,34 @@ export function TrainSightingsPanel({
           <p className="sub">
             Next {result.horizonHours} hours at {result.lat}°, {result.lon}°.{" "}
             {result.satelliteCount} Starlink objects from {result.launches}{" "}
-            recent launches.
+            recent launches (plotted as a rose beacon on the 3D globe).
           </p>
           <p className="note">{result.note}</p>
           {result.trains.length > 0 ? (
             <div className="table-wrap">
               <table>
+                <caption className="visually-hidden">
+                  Upcoming visible Starlink train passes for {result.lat}°, {result.lon}°
+                </caption>
                 <thead>
                   <tr>
-                    <th>Appears</th>
-                    <th>Highest</th>
-                    <th>Duration</th>
-                    <th>Max El.</th>
-                    <th>Sats</th>
-                    <th>Launch</th>
+                    <th scope="col">Sky Path</th>
+                    <th scope="col">Appears</th>
+                    <th scope="col">Highest</th>
+                    <th scope="col">Duration</th>
+                    <th scope="col">Max El.</th>
+                    <th scope="col">Sats</th>
+                    <th scope="col">Launch</th>
                   </tr>
                 </thead>
                 <tbody>
                   {result.trains.map((train) => (
                     <tr key={`${train.launchId}-${train.startUtc}`}>
+                      <td data-label="Sky Path">
+                        <div className="cell-body">
+                          <SkyRadarPlot train={train} />
+                        </div>
+                      </td>
                       <td data-label="Appears">
                         <div className="cell-body">
                           {formatLocalWhen(train.startUtc)}
@@ -305,12 +395,16 @@ export function TrainSightingsPanel({
             </p>
           )}
           <p className="source">
-            Source:{" "}
-            <a href={result.sourceUrl} rel="noreferrer">
-              {result.sourceLabel}
-            </a>
-            . GP fetched {formatUtcStamp(result.fetchedUtc)}. Times shown in
-            your local timezone.
+            <span className="source-chip">
+              Source:{" "}
+              <a href={result.sourceUrl} rel="noreferrer">
+                {result.sourceLabel}
+              </a>
+            </span>
+            <span>
+              GP fetched {formatUtcStamp(result.fetchedUtc)}. Times shown in
+              your local timezone.
+            </span>
           </p>
         </>
       ) : null}

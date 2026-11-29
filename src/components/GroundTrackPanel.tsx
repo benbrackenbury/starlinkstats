@@ -4,19 +4,20 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GroundTrackMap, paintLive } from "@/components/GroundTrackMap";
 import { formatUtcStamp } from "@/lib/format";
 import {
-  headingDeg,
-  positionFromSatrec,
   samplePositions,
   satrecFromOmm,
   segmentsFromLonLat,
   SHELLS,
   type GroundTrackSet,
-  type LiveFix,
   type ShellId,
   type TrackSegment,
 } from "@/lib/groundTracks";
+import {
+  nightTerminatorPath2D,
+  telemetryFromSatrec,
+  type SatelliteTelemetry,
+} from "@/lib/orbital3d";
 import { pressProps } from "@/lib/press";
-import { patchQuery } from "@/lib/query";
 
 const SHELL_LABEL: Record<ShellId, string> = {
   "43": "43°",
@@ -25,34 +26,40 @@ const SHELL_LABEL: Record<ShellId, string> = {
   "97": "97°",
 };
 
-const LIVE_MS = 100;
 const TRAIL_MS = 15 * 60 * 1000;
 const TRAIL_STEPS = 18;
 const FUTURE_MS = 8 * 60 * 1000;
 const FUTURE_STEPS = 10;
-const HEADING_AHEAD_MS = 20_000;
-
-function shellsParam(shells: Record<ShellId, boolean>) {
-  if (SHELLS.every((shell) => shells[shell])) return null;
-  return SHELLS.filter((shell) => shells[shell]).join(",") || "none";
-}
 
 export function GroundTrackPanel({
   data,
-  initialShells,
-  initialSat,
+  shells,
+  selectedId,
+  paused,
+  onToggleShell,
+  onSelectSat,
+  onTogglePause,
+  onTrackIn3D,
+  liveRef,
+  simDate,
+  observer,
 }: {
   data: GroundTrackSet;
-  initialShells: Record<ShellId, boolean>;
-  initialSat: number | null;
+  shells: Record<ShellId, boolean>;
+  selectedId: number | null;
+  paused: boolean;
+  onToggleShell: (shell: ShellId) => void;
+  onSelectSat: (id: number | null) => void;
+  onTogglePause: () => void;
+  onTrackIn3D: (id: number) => void;
+  liveRef: React.MutableRefObject<Record<number, SatelliteTelemetry>>;
+  simDate: Date;
+  observer?: { lat: number; lon: number } | null;
 }) {
   const panel = useRef<HTMLDivElement>(null);
-  const liveRef = useRef<Record<number, LiveFix>>({});
-  const [shells, setShells] = useState(initialShells);
-  const [selectedId, setSelectedId] = useState<number | null>(initialSat);
-  const [paused, setPaused] = useState(false);
   const [trails, setTrails] = useState<Record<number, TrackSegment[]>>({});
   const [futures, setFutures] = useState<Record<number, TrackSegment[]>>({});
+  const lastPathRefreshRef = useRef<number>(0);
 
   const satrecs = useMemo(
     () =>
@@ -72,86 +79,47 @@ export function GroundTrackPanel({
   );
   const activeId = selectedStillVisible ? selectedId : null;
 
+  // Paint live telemetry & terminator whenever the 3D globe ticks (or on fallback timer)
   useLayoutEffect(() => {
-    let frame = 0;
-    let timer = 0;
-    let cancelled = false;
-
-    function tick() {
-      if (cancelled) return;
-      const date = new Date();
-      const nextLive: Record<number, LiveFix> = {};
-      const refreshPath = frame % 10 === 1;
-      const nextTrails: Record<number, TrackSegment[]> = {};
-      const nextFutures: Record<number, TrackSegment[]> = {};
-
+    let live = liveRef.current;
+    if (Object.keys(live).length === 0) {
+      const computed: Record<number, SatelliteTelemetry> = {};
       for (const item of satrecs) {
-        const here = positionFromSatrec(item.satrec, date);
-        if (!here) continue;
-        const ahead = positionFromSatrec(
-          item.satrec,
-          new Date(date.getTime() + HEADING_AHEAD_MS),
-        );
-        nextLive[item.catalogId] = {
-          ...here,
-          headingDeg: ahead ? headingDeg(here, ahead) : 0,
-        };
-        if (refreshPath) {
-          const behind = samplePositions(
-            item.satrec,
-            new Date(date.getTime() - TRAIL_MS),
-            TRAIL_MS,
-            TRAIL_STEPS,
-          );
-          const forward = samplePositions(item.satrec, date, FUTURE_MS, FUTURE_STEPS);
-          nextTrails[item.catalogId] = segmentsFromLonLat(behind);
-          nextFutures[item.catalogId] = segmentsFromLonLat(forward);
-        }
+        const fix = telemetryFromSatrec(item.satrec, simDate);
+        if (fix) computed[item.catalogId] = fix;
       }
-
-      liveRef.current = nextLive;
-      if (panel.current) paintLive(panel.current, nextLive);
-      if (refreshPath) {
-        setTrails(nextTrails);
-        setFutures(nextFutures);
-      }
-      frame += 1;
-      timer = window.setTimeout(tick, LIVE_MS);
+      live = computed;
+      liveRef.current = computed;
     }
 
-    tick();
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [satrecs]);
+    if (panel.current) {
+      paintLive(panel.current, live, simDate, nightTerminatorPath2D(simDate));
+    }
 
-  useLayoutEffect(() => {
-    if (panel.current) paintLive(panel.current, liveRef.current);
-  }, [trails, futures, visibleTracks, activeId]);
+    if (Math.abs(simDate.getTime() - lastPathRefreshRef.current) > 15_000) {
+      lastPathRefreshRef.current = simDate.getTime();
+      const nextTrails: Record<number, TrackSegment[]> = {};
+      const nextFutures: Record<number, TrackSegment[]> = {};
+      for (const item of satrecs) {
+        const behind = samplePositions(
+          item.satrec,
+          new Date(simDate.getTime() - TRAIL_MS),
+          TRAIL_MS,
+          TRAIL_STEPS,
+        );
+        const forward = samplePositions(item.satrec, simDate, FUTURE_MS, FUTURE_STEPS);
+        nextTrails[item.catalogId] = segmentsFromLonLat(behind);
+        nextFutures[item.catalogId] = segmentsFromLonLat(forward);
+      }
+      setTrails(nextTrails);
+      setFutures(nextFutures);
+    }
+  }, [simDate, satrecs, liveRef, visibleTracks, activeId]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("motion-paused", paused);
     return () => document.documentElement.classList.remove("motion-paused");
   }, [paused]);
-
-  function persist(nextShells: Record<ShellId, boolean>, sat: number | null) {
-    patchQuery({
-      shells: shellsParam(nextShells),
-      sat: sat == null ? null : String(sat),
-    });
-  }
-
-  function toggleShell(shell: ShellId) {
-    const next = { ...shells, [shell]: !shells[shell] };
-    setShells(next);
-    persist(next, selectedId);
-  }
-
-  function selectSat(id: number | null) {
-    setSelectedId(id);
-    persist(shells, id);
-  }
 
   return (
     <div className="track-panel" ref={panel}>
@@ -168,36 +136,37 @@ export function GroundTrackPanel({
               }
               data-shell={shell}
               aria-pressed={shells[shell]}
-              {...pressProps(() => toggleShell(shell))}
+              {...pressProps(() => onToggleShell(shell))}
             >
               <span className="track-swatch" data-shell={shell} aria-hidden="true" />
               {SHELL_LABEL[shell]} shell
             </button>
           ))}
         </div>
-        <p className="track-clock">
-          <span className="track-live-dot" aria-hidden="true" />
-          <span data-live-clock aria-live="off">
-            Live Positions Starting…
-          </span>
-        </p>
-        <button
-          type="button"
-          className="track-legend-btn"
-          aria-pressed={paused}
-          {...pressProps(() => setPaused((value) => !value))}
-        >
-          {paused ? "Play Motion" : "Pause Motion"}
-        </button>
-        {activeId != null ? (
+        <div className="track-toolbar-right">
+          <p className="track-clock">
+            <span className={paused ? "track-live-dot is-paused" : "track-live-dot"} aria-hidden="true" />
+            <span data-live-clock aria-live="off">
+              Live Positions Starting…
+            </span>
+          </p>
           <button
             type="button"
             className="track-legend-btn"
-            {...pressProps(() => selectSat(null))}
+            {...pressProps(onTogglePause)}
           >
-            Clear Selection
+            {paused ? "Play Motion" : "Pause Motion"}
           </button>
-        ) : null}
+          {activeId != null ? (
+            <button
+              type="button"
+              className="track-legend-btn"
+              {...pressProps(() => onSelectSat(null))}
+            >
+              Clear Selection
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {visibleTracks.length > 0 ? (
@@ -206,23 +175,30 @@ export function GroundTrackPanel({
           trails={trails}
           futures={futures}
           selectedId={activeId}
-          onSelect={selectSat}
+          onSelect={onSelectSat}
+          observer={observer}
         />
       ) : (
-        <p>Turn a shell back on to see tracks.</p>
+        <p className="note">Turn a shell back on to see ground tracks.</p>
       )}
 
       {visibleTracks.length > 0 ? (
         <div className="table-wrap">
           <table className="track-table">
+            <caption className="visually-hidden">
+              Live SGP4 telemetry for twelve sampled Starlink satellites across four inclination shells
+            </caption>
             <thead>
               <tr>
-                <th>Satellite</th>
-                <th>Position Now</th>
-                <th>Altitude</th>
-                <th>Inclination</th>
-                <th>NORAD</th>
-                <th>GP Epoch (UTC)</th>
+                <th scope="col">Satellite</th>
+                <th scope="col">Position Now</th>
+                <th scope="col">Altitude</th>
+                <th scope="col">Velocity</th>
+                <th scope="col">Lighting</th>
+                <th scope="col">Incl.</th>
+                <th scope="col">NORAD</th>
+                <th scope="col">GP Epoch (UTC)</th>
+                <th scope="col">3D</th>
               </tr>
             </thead>
             <tbody>
@@ -241,7 +217,7 @@ export function GroundTrackPanel({
                           className="track-select"
                           aria-pressed={selected}
                           {...pressProps(() =>
-                            selectSat(selected ? null : track.catalogId),
+                            onSelectSat(selected ? null : track.catalogId),
                           )}
                         >
                           <span className="track-name">
@@ -256,26 +232,50 @@ export function GroundTrackPanel({
                       </div>
                     </td>
                     <td data-label="Position">
-                      <div className="cell-body" data-pos={track.catalogId}>
+                      <div className="cell-body mono-cell" data-pos={track.catalogId}>
                         …
                       </div>
                     </td>
                     <td data-label="Altitude">
-                      <div className="cell-body" data-alt={track.catalogId}>
+                      <div className="cell-body mono-cell" data-alt={track.catalogId}>
                         …
                       </div>
                     </td>
-                    <td data-label="Incl.">
+                    <td data-label="Velocity">
+                      <div className="cell-body mono-cell" data-vel={track.catalogId}>
+                        …
+                      </div>
+                    </td>
+                    <td data-label="Lighting">
                       <div className="cell-body">
+                        <span className="lit-pill" data-lit={track.catalogId}>
+                          …
+                        </span>
+                      </div>
+                    </td>
+                    <td data-label="Incl.">
+                      <div className="cell-body mono-cell">
                         {track.inclinationDeg.toFixed(2)}°
                       </div>
                     </td>
                     <td data-label="NORAD">
-                      <div className="cell-body">{track.catalogId}</div>
+                      <div className="cell-body mono-cell">{track.catalogId}</div>
                     </td>
                     <td data-label="Epoch" className="num">
-                      <div className="cell-body">
+                      <div className="cell-body mono-cell">
                         {formatUtcStamp(track.epoch)}
+                      </div>
+                    </td>
+                    <td data-label="3D View">
+                      <div className="cell-body">
+                        <button
+                          type="button"
+                          className="mini-action-btn is-accent"
+                          aria-label={`Focus ${track.name} on 3D globe`}
+                          {...pressProps(() => onTrackIn3D(track.catalogId))}
+                        >
+                          Focus ↑
+                        </button>
                       </div>
                     </td>
                   </tr>

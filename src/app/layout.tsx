@@ -1,7 +1,16 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans, Space_Grotesk } from "next/font/google";
 import { THEME_BG, themeBootScript } from "@/lib/theme";
 import "./globals.css";
+
+const display = Space_Grotesk({
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  display: "swap",
+  preload: true,
+  adjustFontFallback: true,
+  variable: "--font-display",
+});
 
 const sans = IBM_Plex_Sans({
   subsets: ["latin"],
@@ -14,7 +23,7 @@ const sans = IBM_Plex_Sans({
 
 const mono = IBM_Plex_Mono({
   subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: ["400", "500", "600"],
   display: "swap",
   preload: true,
   adjustFontFallback: true,
@@ -22,8 +31,9 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Starlink Stats",
-  description: "Public Starlink figures with sources and dates.",
+  title: "Starlink Stats · Live 3D Orbital Observatory",
+  description:
+    "Interactive 3D Starlink constellation globe and public figures with sources and dates.",
   applicationName: "Starlink Stats",
   appleWebApp: {
     capable: true,
@@ -58,15 +68,15 @@ export default function RootLayout({
     <html
       lang="en-GB"
       suppressHydrationWarning
-      className={`${sans.variable} ${mono.variable}`}
+      className={`${display.variable} ${sans.variable} ${mono.variable}`}
     >
       <head>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
       </head>
       <body className={sans.className}>
-        <a className="skip-link" href="#main">
-          Skip to Main Content
+        <a className="skip-link" href="#cockpit-nav">
+          Skip to Dashboard Panels
         </a>
         {children}
       </body>
