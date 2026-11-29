@@ -23,12 +23,15 @@ import {
   type ShellId,
 } from "@/lib/groundTracks";
 import {
+  EARTH_MU_KM3_S2,
+  WGS84_EQUATORIAL_RADIUS_KM,
+} from "@/lib/shellCatalog";
+import {
   EARTH_RADIUS_KM,
   type SatelliteTelemetry,
 } from "@/lib/orbital3d";
 
 const AU_KM = 149_597_870.7;
-const EARTH_MU_KM3_S2 = 398_600.4418;
 const SPEED_OF_LIGHT_KM_MS = 299.792458;
 const DEG2RAD = Math.PI / 180;
 
@@ -115,6 +118,8 @@ export type ConstellationPayload = {
   sourceUrl: string;
   totalCatalogCount: number;
   sampleCount: number;
+  live: boolean;
+  shellMedianAltKm: Partial<Record<ShellId, number>>;
   sats: CompactSatTuple[];
 };
 
@@ -212,14 +217,21 @@ export function satelliteMetaFromOmm(omm: OMMJsonObject): SatelliteMeta {
   const meanMotion = Number(omm.MEAN_MOTION);
   const periodMin = meanMotion > 0 ? 1440 / meanMotion : 95.5;
 
-  // Semi-major axis from Kepler's third law: a = (mu / n^2)^(1/3)
+  // Semi-major axis from Kepler's third law: a = (mu / n^2)^(1/3).
+  // Apogee/perigee heights above WGS84 equatorial radius match CelesTrak SATCAT.
   const nRadPerSec = (meanMotion * 2 * Math.PI) / 86_400;
   const semiMajorAxisKm =
     nRadPerSec > 0
       ? Math.cbrt(EARTH_MU_KM3_S2 / (nRadPerSec * nRadPerSec))
-      : EARTH_RADIUS_KM + 550;
-  const apogeeKm = Math.max(0, semiMajorAxisKm * (1 + eccentricity) - EARTH_RADIUS_KM);
-  const perigeeKm = Math.max(0, semiMajorAxisKm * (1 - eccentricity) - EARTH_RADIUS_KM);
+      : WGS84_EQUATORIAL_RADIUS_KM + 475;
+  const apogeeKm = Math.max(
+    0,
+    semiMajorAxisKm * (1 + eccentricity) - WGS84_EQUATORIAL_RADIUS_KM,
+  );
+  const perigeeKm = Math.max(
+    0,
+    semiMajorAxisKm * (1 - eccentricity) - WGS84_EQUATORIAL_RADIUS_KM,
+  );
 
   return {
     catalogId: Number(omm.NORAD_CAT_ID),

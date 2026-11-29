@@ -151,6 +151,7 @@ export function paintLive(
 
 export const GroundTrackMap = memo(function GroundTrackMap({
   tracks,
+  orbits,
   trails,
   futures,
   selectedId,
@@ -158,6 +159,7 @@ export const GroundTrackMap = memo(function GroundTrackMap({
   observer,
 }: {
   tracks: GroundTrack[];
+  orbits?: Record<number, TrackSegment[]>;
   trails: Record<number, TrackSegment[]>;
   futures: Record<number, TrackSegment[]>;
   selectedId: number | null;
@@ -179,7 +181,7 @@ export const GroundTrackMap = memo(function GroundTrackMap({
         <path className="track-map-night" data-night-terminator d="" />
         <PathSet
           tracks={tracks}
-          segmentsFor={(track) => track.segments}
+          segmentsFor={(track) => orbits?.[track.catalogId] ?? track.segments}
           className="track-map-path"
           selectedId={selectedId}
           onSelect={(id) => onSelect(id)}
@@ -255,10 +257,10 @@ export const GroundTrackMap = memo(function GroundTrackMap({
         ) : null}
       </svg>
       <figcaption>
-        Equirectangular 2D projection synced with the 3D globe above. Shaded region
-        shows Earth’s live night side. Solid trail is the last 15{"\u00a0"}min;
-        dashed is the next 8{"\u00a0"}min. Land from Natural Earth 110m (public
-        domain).
+        Equirectangular 2D projection synced with the 3D globe above. Full line
+        is one revolution centered on now; solid trail is the last 15{"\u00a0"}
+        min; dashed is the next 8{"\u00a0"}min. Shaded region shows Earth’s live
+        night side. Land from Natural Earth 110m (public domain).
       </figcaption>
     </figure>
   );

@@ -14,11 +14,12 @@ import {
 } from "@/lib/sgp4";
 
 import { formatUtcDay } from "@/lib/format";
+import { isCatalogFresh, MAX_GP_EPOCH_AGE_DAYS } from "@/lib/shellCatalog";
 
 const AU_KM = 149_597_870.7;
 const GP_URLS = [
-  "https://raw.githubusercontent.com/satvisorcom/satvisor-data/master/celestrak/json/last-30-days.json",
   "https://celestrak.org/NORAD/elements/gp.php?GROUP=last-30-days&FORMAT=JSON",
+  "https://raw.githubusercontent.com/satvisorcom/satvisor-data/master/celestrak/json/last-30-days.json",
 ];
 const GP_SOURCE_URL =
   "https://celestrak.org/NORAD/elements/gp.php?GROUP=last-30-days&FORMAT=JSON";
@@ -304,6 +305,7 @@ function passesForSat(
 
 async function loadStarlinkGp(): Promise<GpCache> {
   if (gpCache && Date.now() - gpCache.at < GP_TTL_MS) return gpCache;
+  const now = new Date();
   let objects: OMMJsonObject[] | null = null;
   for (const url of GP_URLS) {
     try {
@@ -315,8 +317,14 @@ async function loadStarlinkGp(): Promise<GpCache> {
         next: { revalidate: 7200 },
       });
       if (!res.ok) continue;
-      const body = (await res.json()) as OMMJsonObject[];
-      if (Array.isArray(body) && body.length > 0) {
+      const text = await res.text();
+      if (!text.trimStart().startsWith("[")) continue;
+      const body = JSON.parse(text) as OMMJsonObject[];
+      if (
+        Array.isArray(body) &&
+        body.length > 0 &&
+        isCatalogFresh(body, now, MAX_GP_EPOCH_AGE_DAYS)
+      ) {
         objects = body;
         break;
       }

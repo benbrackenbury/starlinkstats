@@ -1,6 +1,12 @@
 import { OrbitalDashboardClient } from "@/components/OrbitalDashboardClient";
-import { getGroundTracks, SHELLS, type ShellId } from "@/lib/groundTracks";
-import { loadCensus, loadLaunches, tickCounts } from "@/lib/live-stats";
+import { getGroundTracks } from "@/lib/constellation";
+import { SHELLS, type ShellId } from "@/lib/groundTracks";
+import {
+  applyShellAltitudes,
+  loadCensus,
+  loadLaunches,
+  tickCounts,
+} from "@/lib/live-stats";
 import { oneParam } from "@/lib/query";
 
 export const dynamic = "force-static";
@@ -12,11 +18,12 @@ export default async function HomePage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const query = await searchParams;
-  const [census, launchList, groundTracks] = await Promise.all([
+  const [rawCensus, launchList, groundTracks] = await Promise.all([
     loadCensus(),
     loadLaunches(),
     getGroundTracks(),
   ]);
+  const census = applyShellAltitudes(rawCensus, groundTracks.shellMedianAltKm);
   const compiled = new Intl.DateTimeFormat("en-GB", {
     day: "numeric",
     month: "long",

@@ -208,6 +208,10 @@ export function OrbitalDashboardClient({
   const [constellationSats, setConstellationSats] = useState<CompactSatTuple[]>(
     [],
   );
+  const [constellationLive, setConstellationLive] = useState(false);
+  const [liveShellAltitudes, setLiveShellAltitudes] = useState<
+    Partial<Record<ShellId, number>> | undefined
+  >(() => groundTracks.shellMedianAltKm);
   const [catalogTotalCount, setCatalogTotalCount] = useState<number | null>(
     null,
   );
@@ -279,8 +283,14 @@ export function OrbitalDashboardClient({
       .then((res) => (res.ok ? res.json() : null))
       .then((payload: ConstellationPayload | null) => {
         if (!payload?.sats) return;
-        setConstellationSats(payload.sats);
-        setCatalogTotalCount(payload.totalCatalogCount);
+        if (payload.shellMedianAltKm) {
+          setLiveShellAltitudes(payload.shellMedianAltKm);
+        }
+        if (payload.live && payload.sats.length > 50) {
+          setConstellationSats(payload.sats);
+          setConstellationLive(true);
+          setCatalogTotalCount(payload.totalCatalogCount);
+        }
       })
       .catch(() => {
         /* fallback swarm stays active if offline */
@@ -373,8 +383,22 @@ export function OrbitalDashboardClient({
   }, [activePanel]);
 
   const shellRows = useMemo(
-    () => census.shells.filter((row) => row.inOrbit > 0),
-    [census.shells],
+    () =>
+      census.shells
+        .filter((row) => row.inOrbit > 0)
+        .map((row) => {
+          const liveAlt = liveShellAltitudes?.[row.id as ShellId];
+          if (typeof liveAlt !== "number" || !Number.isFinite(liveAlt)) {
+            return row;
+          }
+          const rounded = Math.round(liveAlt);
+          return {
+            ...row,
+            altitude: `~${rounded} km`,
+            altitudeKm: rounded,
+          };
+        }),
+    [census.shells, liveShellAltitudes],
   );
 
   const shellCounts = useMemo(() => {
@@ -588,6 +612,7 @@ export function OrbitalDashboardClient({
         <OrbitalGlobe
           tracks={groundTracks.tracks}
           shellCounts={shellCounts}
+          shellAltitudes={liveShellAltitudes}
           shells={shells}
           constellationSats={constellationSats}
           overheadSats={overheadSats}
@@ -712,9 +737,9 @@ export function OrbitalDashboardClient({
             ) : null}
 
             <p className="masthead-method">
-              {catalogTotalCount
-                ? `Live CelesTrak SGP4 positions across ${formatCount(catalogTotalCount)} catalogued craft. Click any individual satellite for orbital telemetry.`
-                : "Live CelesTrak SGP4 propagations across 4 inclination shells. Click any craft to inspect."}
+              {constellationLive && catalogTotalCount
+                ? `Live CelesTrak SGP4 positions (${formatCount(constellationSats.length)} sampled from ${formatCount(catalogTotalCount)} catalogued craft). Click any satellite for orbital telemetry.`
+                : "12 featured CelesTrak SGP4 craft active; background fleet uses an illustrative shell lattice until the live catalog loads."}
             </p>
           </>
         ) : null}

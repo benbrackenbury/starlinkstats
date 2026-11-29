@@ -8,12 +8,17 @@ import {
   propagate,
   type SatRec,
 } from "@/lib/sgp4";
-import sample from "@/data/celestrak-starlink-sample.json";
+import {
+  FALLBACK_SHELL_MEDIAN_ALT_KM,
+  SHELLS,
+  shellForInclination,
+  type ShellId,
+} from "@/lib/shellCatalog";
+
+export { FALLBACK_SHELL_MEDIAN_ALT_KM, SHELLS, shellForInclination };
+export type { ShellId };
 
 export type TrackSegment = { points: string };
-
-export const SHELLS = ["43", "53", "70", "97"] as const;
-export type ShellId = (typeof SHELLS)[number];
 
 export type GroundTrack = {
   name: string;
@@ -33,6 +38,8 @@ export type GroundTrackSet = {
   sourceUrl: string;
   subsetNote: string;
   tracks: GroundTrack[];
+  shellMedianAltKm?: Partial<Record<ShellId, number>>;
+  live?: boolean;
 };
 
 export type GeoPosition = {
@@ -45,8 +52,8 @@ export type LiveFix = GeoPosition & {
   headingDeg: number;
 };
 
-const STEPS = 72;
-const SHELL_TARGETS: ShellId[] = ["43", "53", "70", "97"];
+/** Even step count so the midpoint sample (i = steps / 2) lands exactly on centerDate. */
+export const FULL_ORBIT_STEPS = 96;
 
 export function lonToX(lon: number) {
   return lon + 180;
@@ -54,15 +61,6 @@ export function lonToX(lon: number) {
 
 export function latToY(lat: number) {
   return 90 - lat;
-}
-
-export function shellForInclination(inclinationDeg: number): ShellId {
-  return SHELL_TARGETS.reduce((best, shell) =>
-    Math.abs(Number(shell) - inclinationDeg) <
-    Math.abs(Number(best) - inclinationDeg)
-      ? shell
-      : best,
-  );
 }
 
 export function formatLat(lat: number) {
@@ -84,11 +82,13 @@ export function positionFromSatrec(
   const pv = propagate(satrec, date);
   if (!pv?.position) return null;
   const geo = eciToGeodetic(pv.position, gstime(date));
-  return {
-    lon: degreesLong(geo.longitude),
-    lat: degreesLat(geo.latitude),
-    altKm: geo.height,
-  };
+  const lon = degreesLong(geo.longitude);
+  const lat = degreesLat(geo.latitude);
+  const altKm = geo.height;
+  if (!Number.isFinite(lon) || !Number.isFinite(lat) || !Number.isFinite(altKm)) {
+    return null;
+  }
+  return { lon, lat, altKm };
 }
 
 export function headingDeg(from: GeoPosition, to: GeoPosition) {
@@ -99,22 +99,41 @@ export function headingDeg(from: GeoPosition, to: GeoPosition) {
   return (Math.atan2(dy, dx) * 180) / Math.PI;
 }
 
+function fmtPoint(lon: number, lat: number) {
+  return `${lonToX(lon).toFixed(2)},${latToY(lat).toFixed(2)}`;
+}
+
+/**
+ * Splits a sequence of (lon, lat) points into equirectangular SVG polyline
+ * segments, cleanly interpolating crossings at the ±180° antimeridian so
+ * tracks reach map edges without jumping across the globe.
+ */
 export function segmentsFromLonLat(
   points: { lon: number; lat: number }[],
 ): TrackSegment[] {
   const segments: TrackSegment[] = [];
   let current: string[] = [];
-  let prevLon: number | null = null;
+  let prev: { lon: number; lat: number } | null = null;
 
   for (const point of points) {
-    if (prevLon !== null && Math.abs(point.lon - prevLon) > 180) {
+    if (prev !== null && Math.abs(point.lon - prev.lon) > 180) {
+      const crossingEast = prev.lon > 0 && point.lon < 0;
+      const edgeOut = crossingEast ? 180 : -180;
+      const edgeIn = crossingEast ? -180 : 180;
+      const unwrappedNextLon = crossingEast ? point.lon + 360 : point.lon - 360;
+      const denom = unwrappedNextLon - prev.lon;
+      const t =
+        Math.abs(denom) > 1e-9
+          ? Math.max(0, Math.min(1, (edgeOut - prev.lon) / denom))
+          : 0.5;
+      const crossLat = prev.lat + t * (point.lat - prev.lat);
+
+      current.push(fmtPoint(edgeOut, crossLat));
       if (current.length > 1) segments.push({ points: current.join(" ") });
-      current = [];
+      current = [fmtPoint(edgeIn, crossLat)];
     }
-    current.push(
-      `${lonToX(point.lon).toFixed(2)},${latToY(point.lat).toFixed(2)}`,
-    );
-    prevLon = point.lon;
+    current.push(fmtPoint(point.lon, point.lat));
+    prev = point;
   }
   if (current.length > 1) segments.push({ points: current.join(" ") });
   return segments;
@@ -136,23 +155,39 @@ export function samplePositions(
   return points;
 }
 
-function epochDate(epoch: string) {
-  return new Date(epoch.endsWith("Z") ? epoch : `${epoch}Z`);
+/**
+ * Propagates one full orbital revolution centered on `centerDate`
+ * (`[centerDate - period/2, centerDate + period/2]`) so the satellite's live
+ * position at `centerDate` always sits directly on the 2D ground-track line.
+ */
+export function fullOrbitSegmentsAt(
+  satrec: SatRec,
+  periodMin: number,
+  centerDate: Date,
+  steps = FULL_ORBIT_STEPS,
+): TrackSegment[] {
+  const periodMs = periodMin * 60_000;
+  if (!Number.isFinite(periodMs) || periodMs <= 0) return [];
+  const start = new Date(centerDate.getTime() - periodMs * 0.5);
+  const samples = samplePositions(satrec, start, periodMs, steps);
+  return segmentsFromLonLat(samples);
 }
 
-function trackForOmm(omm: OMMJsonObject): GroundTrack | null {
-  const satrec = json2satrec(omm);
-  const start = epochDate(omm.EPOCH);
+export function trackForOmm(
+  omm: OMMJsonObject,
+  referenceDate = new Date(),
+): GroundTrack | null {
   const meanMotion = Number(omm.MEAN_MOTION);
-  const periodMs = (1440 / meanMotion) * 60 * 1000;
-  const points: { lon: number; lat: number }[] = [];
-
-  for (let i = 0; i <= STEPS; i += 1) {
-    const date = new Date(start.getTime() + (periodMs * i) / STEPS);
-    const geo = positionFromSatrec(satrec, date);
-    if (!geo) return null;
-    points.push({ lon: geo.lon, lat: geo.lat });
-  }
+  if (!Number.isFinite(meanMotion) || meanMotion <= 0) return null;
+  const satrec = json2satrec(omm);
+  const periodMin = 1440 / meanMotion;
+  const segments = fullOrbitSegmentsAt(
+    satrec,
+    periodMin,
+    referenceDate,
+    FULL_ORBIT_STEPS,
+  );
+  if (segments.length === 0) return null;
 
   return {
     name: omm.OBJECT_NAME,
@@ -160,76 +195,8 @@ function trackForOmm(omm: OMMJsonObject): GroundTrack | null {
     inclinationDeg: Number(omm.INCLINATION),
     epoch: omm.EPOCH,
     shell: shellForInclination(Number(omm.INCLINATION)),
-    periodMin: 1440 / meanMotion,
+    periodMin,
     omm,
-    segments: segmentsFromLonLat(points),
-  };
-}
-
-const TRACK_UA = "starlink-dashboard/0.1 (ground tracks)";
-
-async function oneFreshObject(saved: OMMJsonObject) {
-  try {
-    const res = await fetch(
-      `https://celestrak.org/NORAD/elements/gp.php?CATNR=${saved.NORAD_CAT_ID}&FORMAT=JSON`,
-      {
-        headers: { "User-Agent": TRACK_UA, Accept: "application/json" },
-        next: { revalidate: 60 * 60 },
-      },
-    );
-    if (!res.ok) {
-      console.error(`CelesTrak GP ${saved.NORAD_CAT_ID} HTTP ${res.status}`);
-      return null;
-    }
-    const body = (await res.json()) as OMMJsonObject[];
-    const row = Array.isArray(body) ? body[0] : null;
-    if (!row || Number(row.NORAD_CAT_ID) !== Number(saved.NORAD_CAT_ID)) {
-      console.error(`CelesTrak GP ${saved.NORAD_CAT_ID} did not match.`);
-      return null;
-    }
-    return row;
-  } catch (error) {
-    console.error(
-      `CelesTrak GP ${saved.NORAD_CAT_ID} failed.`,
-      error instanceof Error ? error.message : error,
-    );
-    return null;
-  }
-}
-
-async function freshSampleObjects() {
-  const saved = sample.objects as OMMJsonObject[];
-  const rows = await Promise.all(saved.map((omm) => oneFreshObject(omm)));
-  if (rows.some((row) => row === null)) return null;
-  return rows as OMMJsonObject[];
-}
-
-function tracksFrom(objects: OMMJsonObject[]) {
-  return objects
-    .map(trackForOmm)
-    .filter((track): track is GroundTrack => track !== null);
-}
-
-export async function getGroundTracks(): Promise<GroundTrackSet> {
-  const saved = sample.objects as OMMJsonObject[];
-  const fresh = await freshSampleObjects();
-  const freshTracks = fresh ? tracksFrom(fresh) : [];
-  const usedFresh = fresh !== null && freshTracks.length === fresh.length;
-  const fetchedAt = new Date();
-
-  return {
-    fetchedUtc: usedFresh ? fetchedAt.toISOString() : sample.fetchedUtc,
-    fetchedLabel: usedFresh
-      ? new Intl.DateTimeFormat("en-GB", {
-          day: "numeric",
-          month: "long",
-          year: "numeric",
-          timeZone: "UTC",
-        }).format(fetchedAt)
-      : sample.fetchedLabel,
-    sourceLabel: sample.sourceLabel,
-    sourceUrl: sample.sourceUrl,
-    subsetNote: sample.subsetNote,
-    tracks: usedFresh ? freshTracks : tracksFrom(saved),
+    segments,
   };
 }

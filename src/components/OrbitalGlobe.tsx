@@ -67,6 +67,7 @@ export type CameraPreset =
 export type GlobeProps = {
   tracks: GroundTrack[];
   shellCounts: Partial<Record<ShellId, number>>;
+  shellAltitudes?: Partial<Record<ShellId, number>>;
   shells: Record<ShellId, boolean>;
   constellationSats: CompactSatTuple[];
   overheadSats: CompactSatTuple[];
@@ -458,6 +459,7 @@ function isOccludedByEarth(
 export function OrbitalGlobe({
   tracks,
   shellCounts,
+  shellAltitudes,
   shells,
   constellationSats,
   overheadSats,
@@ -582,9 +584,21 @@ export function OrbitalGlobe({
 
   // Instant procedural fallback swarm until real CelesTrak catalog loads
   const fallbackSwarm = useMemo(
-    () => buildShellSwarm(shellCounts, 1800),
-    [shellCounts],
+    () => buildShellSwarm(shellCounts, 1800, shellAltitudes),
+    [shellCounts, shellAltitudes],
   );
+
+  // Representative constellation altitude for observer service-cone rings
+  const referenceAltKm = useMemo(() => {
+    const vals = Object.values(shellAltitudes ?? {}).filter(
+      (v): v is number => typeof v === "number" && Number.isFinite(v),
+    );
+    if (vals.length === 0) return 475;
+    const sorted = [...vals].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)];
+  }, [shellAltitudes]);
+  const referenceAltKmRef = useRef(referenceAltKm);
+  referenceAltKmRef.current = referenceAltKm;
 
   // Unified real SGP4 constellation + overhead satellite pool
   const livePoolRef = useRef<LivePoolEntry[]>([]);
@@ -610,7 +624,7 @@ export function OrbitalGlobe({
           vx: 0,
           vy: 0,
           vz: 0,
-          altKm: 550,
+          altKm: referenceAltKmRef.current,
           sunlit: true,
           valid: false,
           alpha: 0,
@@ -640,7 +654,7 @@ export function OrbitalGlobe({
           vx: 0,
           vy: 0,
           vz: 0,
-          altKm: 550,
+          altKm: referenceAltKmRef.current,
           sunlit: true,
           valid: false,
           alpha: 0,
@@ -1977,10 +1991,11 @@ export function OrbitalGlobe({
           isPaused || reducedMotion ? 1 : 0.9 + Math.sin(perfNow * 0.006) * 0.25,
         );
 
-        const obsKey = `${obs.lat.toFixed(3)},${obs.lon.toFixed(3)}`;
+        const coneAltKm = referenceAltKmRef.current;
+        const obsKey = `${obs.lat.toFixed(3)},${obs.lon.toFixed(3)},${Math.round(coneAltKm)}`;
         if (obsKey !== lastObserverRingKey) {
           lastObserverRingKey = obsKey;
-          const servePts = coverageFootprintPoints(obs.lat, obs.lon, 550, 25, 72).map(
+          const servePts = coverageFootprintPoints(obs.lat, obs.lon, coneAltKm, 25, 72).map(
             (v) => new THREE.Vector3(v.x, v.y, v.z),
           );
           obsServeRing.geometry.dispose();
@@ -1989,7 +2004,7 @@ export function OrbitalGlobe({
           const horizonPts = coverageFootprintPoints(
             obs.lat,
             obs.lon,
-            550,
+            coneAltKm,
             10,
             72,
           ).map((v) => new THREE.Vector3(v.x, v.y, v.z));

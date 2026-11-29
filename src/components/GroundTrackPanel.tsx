@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GroundTrackMap, paintLive } from "@/components/GroundTrackMap";
 import { formatUtcStamp } from "@/lib/format";
 import {
+  fullOrbitSegmentsAt,
   samplePositions,
   satrecFromOmm,
   segmentsFromLonLat,
@@ -57,14 +58,17 @@ export function GroundTrackPanel({
   observer?: { lat: number; lon: number } | null;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const [orbits, setOrbits] = useState<Record<number, TrackSegment[]>>({});
   const [trails, setTrails] = useState<Record<number, TrackSegment[]>>({});
   const [futures, setFutures] = useState<Record<number, TrackSegment[]>>({});
   const lastPathRefreshRef = useRef<number>(0);
+  const lastSatrecsRef = useRef<unknown>(null);
 
   const satrecs = useMemo(
     () =>
       data.tracks.map((track) => ({
         catalogId: track.catalogId,
+        periodMin: track.periodMin,
         satrec: satrecFromOmm(track.omm),
       })),
     [data.tracks],
@@ -96,11 +100,22 @@ export function GroundTrackPanel({
       paintLive(panel.current, live, simDate, nightTerminatorPath2D(simDate));
     }
 
-    if (Math.abs(simDate.getTime() - lastPathRefreshRef.current) > 15_000) {
+    const satrecsChanged = lastSatrecsRef.current !== satrecs;
+    if (
+      satrecsChanged ||
+      Math.abs(simDate.getTime() - lastPathRefreshRef.current) > 15_000
+    ) {
+      lastSatrecsRef.current = satrecs;
       lastPathRefreshRef.current = simDate.getTime();
+      const nextOrbits: Record<number, TrackSegment[]> = {};
       const nextTrails: Record<number, TrackSegment[]> = {};
       const nextFutures: Record<number, TrackSegment[]> = {};
       for (const item of satrecs) {
+        nextOrbits[item.catalogId] = fullOrbitSegmentsAt(
+          item.satrec,
+          item.periodMin,
+          simDate,
+        );
         const behind = samplePositions(
           item.satrec,
           new Date(simDate.getTime() - TRAIL_MS),
@@ -111,6 +126,7 @@ export function GroundTrackPanel({
         nextTrails[item.catalogId] = segmentsFromLonLat(behind);
         nextFutures[item.catalogId] = segmentsFromLonLat(forward);
       }
+      setOrbits(nextOrbits);
       setTrails(nextTrails);
       setFutures(nextFutures);
     }
@@ -172,6 +188,7 @@ export function GroundTrackPanel({
       {visibleTracks.length > 0 ? (
         <GroundTrackMap
           tracks={visibleTracks}
+          orbits={orbits}
           trails={trails}
           futures={futures}
           selectedId={activeId}

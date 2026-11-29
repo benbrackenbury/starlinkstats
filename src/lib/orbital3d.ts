@@ -15,6 +15,10 @@ import {
   type GeoPosition,
   type ShellId,
 } from "@/lib/groundTracks";
+import {
+  FALLBACK_SHELL_MEDIAN_ALT_KM,
+  keplerPeriodSecForAltitudeKm,
+} from "@/lib/shellCatalog";
 
 export const EARTH_RADIUS_KM = 6371;
 export const GLOBE_RADIUS = 1;
@@ -40,7 +44,7 @@ export type SwarmSatellite = {
 };
 
 /**
- * Exaggerate LEO altitude slightly (~1.48x) so the 530–560 km shells float
+ * Exaggerate LEO altitude slightly (~1.48x) so the ~460–490 km shells float
  * clearly above Earth's limb while preserving relative shell height order.
  */
 export function altitudeToGlobeRadius(altKm: number): number {
@@ -192,21 +196,23 @@ export function coverageFootprintPoints(
 
 const SHELL_SPEC: Record<
   ShellId,
-  { incDeg: number; altKm: number; planes: number; periodSec: number }
+  { incDeg: number; altKm: number; planes: number }
 > = {
-  "53": { incDeg: 53.15, altKm: 550, planes: 36, periodSec: 5740 },
-  "43": { incDeg: 43.0, altKm: 560, planes: 28, periodSec: 5755 },
-  "70": { incDeg: 70.0, altKm: 530, planes: 18, periodSec: 5710 },
-  "97": { incDeg: 97.6, altKm: 560, planes: 14, periodSec: 5755 },
+  "53": { incDeg: 53.15, altKm: FALLBACK_SHELL_MEDIAN_ALT_KM["53"], planes: 36 },
+  "43": { incDeg: 43.0, altKm: FALLBACK_SHELL_MEDIAN_ALT_KM["43"], planes: 28 },
+  "70": { incDeg: 70.0, altKm: FALLBACK_SHELL_MEDIAN_ALT_KM["70"], planes: 18 },
+  "97": { incDeg: 97.4, altKm: FALLBACK_SHELL_MEDIAN_ALT_KM["97"], planes: 14 },
 };
 
 /**
  * Generates a deterministic Walker-like orbital swarm proportional to the
- * McDowell shell census counts (~1,800 visible orbital points).
+ * McDowell shell census counts (~1,800 visible orbital points). Used only as
+ * an illustrative placeholder before the live CelesTrak SGP4 catalog loads.
  */
 export function buildShellSwarm(
   shellCounts: Partial<Record<ShellId, number>>,
   totalDots = 1800,
+  shellAltKm?: Partial<Record<ShellId, number>>,
 ): SwarmSatellite[] {
   const ids: ShellId[] = ["53", "43", "70", "97"];
   const sum = ids.reduce((acc, id) => acc + Math.max(0, shellCounts[id] ?? 0), 0) || 1;
@@ -216,9 +222,11 @@ export function buildShellSwarm(
     const rawCount = Math.max(0, shellCounts[shell] ?? 0);
     const count = Math.max(rawCount > 0 ? 40 : 0, Math.round((rawCount / sum) * totalDots));
     const spec = SHELL_SPEC[shell];
+    const altKm = shellAltKm?.[shell] ?? spec.altKm;
+    const periodSec = keplerPeriodSecForAltitudeKm(altKm);
     const incRad = spec.incDeg * DEG2RAD;
-    const radius = altitudeToGlobeRadius(spec.altKm);
-    const meanMotionRadPerSec = (Math.PI * 2) / spec.periodSec;
+    const radius = altitudeToGlobeRadius(altKm);
+    const meanMotionRadPerSec = (Math.PI * 2) / periodSec;
 
     for (let i = 0; i < count; i += 1) {
       const planeIdx = i % spec.planes;

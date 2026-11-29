@@ -6,12 +6,30 @@ import type { ShellRow } from "@/lib/live-stats";
 import { SHELLS, type ShellId } from "@/lib/groundTracks";
 import { pressProps } from "@/lib/press";
 
-const SHELL_ANGLES: Record<ShellId, { deg: number; altKm: number; rx: number; ry: number }> = {
-  "43": { deg: 43, altKm: 560, rx: 102, ry: 31 },
-  "53": { deg: 53, altKm: 550, rx: 100, ry: 35 },
-  "70": { deg: 70, altKm: 530, rx: 97, ry: 27 },
-  "97": { deg: 97, altKm: 560, rx: 103, ry: 24 },
+const SHELL_ANGLES: Record<ShellId, { deg: number; rx: number; ry: number }> = {
+  "43": { deg: 43, rx: 103, ry: 31 },
+  "53": { deg: 53, rx: 98, ry: 35 },
+  "70": { deg: 70, rx: 101, ry: 27 },
+  "97": { deg: 97, rx: 99, ry: 24 },
 };
+
+function altitudeRangeCaption(rows: ShellRow[]): string {
+  const alts = rows
+    .map((row) => {
+      if (typeof row.altitudeKm === "number" && Number.isFinite(row.altitudeKm)) {
+        return row.altitudeKm;
+      }
+      const match = row.altitude.match(/(\d{3,4})/);
+      return match ? Number(match[1]) : Number.NaN;
+    })
+    .filter(Number.isFinite);
+  if (alts.length === 0) return "LEO belt";
+  const minAlt = Math.min(...alts);
+  const maxAlt = Math.max(...alts);
+  return minAlt === maxAlt
+    ? `~${minAlt} km median LEO belt`
+    : `${minAlt}–${maxAlt} km median LEO belt`;
+}
 
 function isShellId(id: string): id is ShellId {
   return (SHELLS as readonly string[]).includes(id);
@@ -102,7 +120,8 @@ export function ShellVisualizer({
           })}
         </svg>
         <figcaption className="shell-diagram-caption">
-          Orbital plane inclinations relative to Earth’s equator (530–560 km LEO belt).
+          Orbital plane inclinations relative to Earth’s equator (
+          {altitudeRangeCaption(rows)}).
         </figcaption>
       </figure>
 

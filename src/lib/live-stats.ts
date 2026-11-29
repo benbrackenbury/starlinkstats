@@ -4,6 +4,10 @@ import {
   shells,
   type Source,
 } from "../data/stats";
+import {
+  FALLBACK_SHELL_MEDIAN_ALT_KM,
+  type ShellId,
+} from "./shellCatalog";
 
 const UA = "starlink-dashboard/0.1 (public figures)";
 const MCDOWELL_URL = "https://planet4589.org/space/con/star/stats.html";
@@ -31,25 +35,29 @@ const SHELL_META = [
   {
     id: "53",
     name: "53°",
-    altitude: "~550 km",
+    altitude: `~${FALLBACK_SHELL_MEDIAN_ALT_KM["53"]} km`,
+    altitudeKm: FALLBACK_SHELL_MEDIAN_ALT_KM["53"],
     note: "Main mid-latitude shells (53.0° and 53.2°).",
   },
   {
     id: "43",
     name: "43°",
-    altitude: "~560 km",
+    altitude: `~${FALLBACK_SHELL_MEDIAN_ALT_KM["43"]} km`,
+    altitudeKm: FALLBACK_SHELL_MEDIAN_ALT_KM["43"],
     note: "Lower-inclination planes for denser coverage at temperate latitudes.",
   },
   {
     id: "70",
     name: "70°",
-    altitude: "~530 km",
+    altitude: `~${FALLBACK_SHELL_MEDIAN_ALT_KM["70"]} km`,
+    altitudeKm: FALLBACK_SHELL_MEDIAN_ALT_KM["70"],
     note: "High-latitude shell.",
   },
   {
     id: "97",
     name: "97°",
-    altitude: "~560 km",
+    altitude: `~${FALLBACK_SHELL_MEDIAN_ALT_KM["97"]} km`,
+    altitudeKm: FALLBACK_SHELL_MEDIAN_ALT_KM["97"],
     note: "Near-polar sun-synchronous planes.",
   },
 ] as const;
@@ -112,9 +120,30 @@ export type ShellRow = {
   id: string;
   name: string;
   altitude: string;
+  altitudeKm?: number;
   note: string;
   inOrbit: number;
 };
+
+export function applyShellAltitudes(
+  census: Census,
+  altitudes?: Partial<Record<ShellId, number>> | null,
+): Census {
+  if (!altitudes) return census;
+  return {
+    ...census,
+    shells: census.shells.map((row) => {
+      const liveAlt = altitudes[row.id as ShellId];
+      if (typeof liveAlt !== "number" || !Number.isFinite(liveAlt)) return row;
+      const rounded = Math.round(liveAlt);
+      return {
+        ...row,
+        altitude: `~${rounded} km`,
+        altitudeKm: rounded,
+      };
+    }),
+  };
+}
 
 export type Census = {
   totalInOrbit: number;

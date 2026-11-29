@@ -9,7 +9,22 @@ import {
   type SatRec,
 } from "@/lib/sgp4";
 import sample from "@/data/celestrak-starlink-sample.json";
-import { SHELLS, shellForInclination, type ShellId } from "@/lib/groundTracks";
+import {
+  trackForOmm,
+  type GroundTrack,
+  type GroundTrackSet,
+} from "@/lib/groundTracks";
+import {
+  computeShellMedianAltitudes,
+  FALLBACK_SHELL_MEDIAN_ALT_KM,
+  isCatalogFresh,
+  isStarlinkPayload,
+  MAX_GP_EPOCH_AGE_DAYS,
+  selectRepresentativeOmm,
+  SHELLS,
+  shellForInclination,
+  type ShellId,
+} from "@/lib/shellCatalog";
 import {
   compactOmm,
   observerGeodetic,
@@ -22,16 +37,22 @@ const CATALOG_SOURCES = [
   {
     url: "https://celestrak.org/NORAD/elements/gp.php?GROUP=starlink&FORMAT=JSON",
     label: "CelesTrak GP (Starlink constellation)",
-    timeoutMs: 4500,
+    timeoutMs: 12_000,
   },
   {
     url: "https://raw.githubusercontent.com/satvisorcom/satvisor-data/master/celestrak/json/starlink.json",
     label: "CelesTrak GP mirror (Starlink constellation)",
-    timeoutMs: 9000,
+    timeoutMs: 10_000,
   },
 ] as const;
 
 const CATALOG_TTL_MS = 2 * 60 * 60 * 1000;
+const FALLBACK_RETRY_MS = 5 * 60 * 1000;
+const STALE_CACHE_GRACE_MS = 24 * 60 * 60 * 1000;
+const TRACK_UA = "starlink-dashboard/0.1 (ground tracks)";
+
+const LIVE_SUBSET_NOTE =
+  "Subset of 12 operational satellites (three per inclination shell: 53°, 70°, 43°, and 97°), chosen near each shell’s live median altitude. Full tracks show one orbital revolution centered on the current UTC time, propagated with SGP4 from CelesTrak GP elements.";
 
 type CatalogEntry = {
   omm: OMMJsonObject;
@@ -45,17 +66,29 @@ type CatalogCache = {
   fetchedUtc: string;
   sourceLabel: string;
   sourceUrl: string;
+  live: boolean;
+  shellMedianAltKm: Record<ShellId, number>;
   entries: CatalogEntry[];
 };
 
 let catalogCache: CatalogCache | null = null;
 let inflightLoad: Promise<CatalogCache> | null = null;
 
+function mergeShellAltitudes(
+  computed: Partial<Record<ShellId, number>>,
+): Record<ShellId, number> {
+  return {
+    "43": computed["43"] ?? FALLBACK_SHELL_MEDIAN_ALT_KM["43"],
+    "53": computed["53"] ?? FALLBACK_SHELL_MEDIAN_ALT_KM["53"],
+    "70": computed["70"] ?? FALLBACK_SHELL_MEDIAN_ALT_KM["70"],
+    "97": computed["97"] ?? FALLBACK_SHELL_MEDIAN_ALT_KM["97"],
+  };
+}
+
 function buildEntries(objects: OMMJsonObject[]): CatalogEntry[] {
   const entries: CatalogEntry[] = [];
   for (const omm of objects) {
-    const name = String(omm.OBJECT_NAME ?? "").toUpperCase();
-    if (!name.startsWith("STARLINK") || name.includes("DEB")) continue;
+    if (!isStarlinkPayload(omm)) continue;
     const catId = Number(omm.NORAD_CAT_ID);
     const inc = Number(omm.INCLINATION);
     if (!Number.isFinite(catId) || !Number.isFinite(inc)) continue;
@@ -75,6 +108,8 @@ function buildEntries(objects: OMMJsonObject[]): CatalogEntry[] {
 }
 
 async function fetchCatalogFresh(): Promise<CatalogCache> {
+  const now = new Date();
+
   for (const source of CATALOG_SOURCES) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), source.timeoutMs);
@@ -85,22 +120,36 @@ async function fetchCatalogFresh(): Promise<CatalogCache> {
           Accept: "application/json",
         },
         signal: controller.signal,
-        next: { revalidate: 7200 },
       });
       if (!res.ok) continue;
-      const body = (await res.json()) as OMMJsonObject[];
-      if (Array.isArray(body) && body.length > 50) {
-        const entries = buildEntries(body);
-        if (entries.length > 50) {
-          return {
-            at: Date.now(),
-            fetchedUtc: new Date().toISOString(),
-            sourceLabel: source.label,
-            sourceUrl: CATALOG_SOURCES[0].url,
-            entries,
-          };
-        }
+      const text = await res.text();
+      if (!text.trimStart().startsWith("[")) continue;
+      const body = JSON.parse(text) as OMMJsonObject[];
+      if (!Array.isArray(body) || body.length <= 50) continue;
+
+      const entries = buildEntries(body);
+      if (entries.length <= 50) continue;
+
+      const ommList = entries.map((e) => e.omm);
+      // Reject stale mirrors (e.g. months-old snapshots) whose LEO SGP4 positions drift wildly
+      if (!isCatalogFresh(ommList, now, MAX_GP_EPOCH_AGE_DAYS)) {
+        console.warn(
+          `Skipping stale GP source "${source.label}" (median epoch older than ${MAX_GP_EPOCH_AGE_DAYS}d).`,
+        );
+        continue;
       }
+
+      return {
+        at: Date.now(),
+        fetchedUtc: now.toISOString(),
+        sourceLabel: source.label,
+        sourceUrl: CATALOG_SOURCES[0].url,
+        live: true,
+        shellMedianAltKm: mergeShellAltitudes(
+          computeShellMedianAltitudes(ommList),
+        ),
+        entries,
+      };
     } catch {
       /* fall through to next source */
     } finally {
@@ -108,18 +157,32 @@ async function fetchCatalogFresh(): Promise<CatalogCache> {
     }
   }
 
-  // Offline / last-resort fallback to bundled 12-satellite sample
+  // Keep serving a previously fetched live cache for up to 24h rather than downgrading on transient rate-limits
+  if (
+    catalogCache?.live &&
+    Date.now() - catalogCache.at < STALE_CACHE_GRACE_MS
+  ) {
+    return catalogCache;
+  }
+
+  // Offline / last-resort fallback to bundled 12-satellite operational sample
+  const fallbackObjects = sample.objects as OMMJsonObject[];
   return {
     at: Date.now(),
     fetchedUtc: sample.fetchedUtc,
     sourceLabel: sample.sourceLabel,
     sourceUrl: sample.sourceUrl,
-    entries: buildEntries(sample.objects as OMMJsonObject[]),
+    live: false,
+    shellMedianAltKm: mergeShellAltitudes(
+      computeShellMedianAltitudes(fallbackObjects),
+    ),
+    entries: buildEntries(fallbackObjects),
   };
 }
 
 export async function loadFullStarlinkCatalog(): Promise<CatalogCache> {
-  if (catalogCache && Date.now() - catalogCache.at < CATALOG_TTL_MS) {
+  const ttl = catalogCache?.live ? CATALOG_TTL_MS : FALLBACK_RETRY_MS;
+  if (catalogCache && Date.now() - catalogCache.at < ttl) {
     return catalogCache;
   }
   if (!inflightLoad) {
@@ -158,9 +221,12 @@ export async function getConstellationSample(
   const picked: CompactSatTuple[] = [];
   const seen = new Set<number>();
 
-  // Always include the 12 featured sample catalog IDs if present in the live catalog
+  // Always include the active representative featured IDs so 3D and 2D stay in sync
+  const featuredObjects = catalog.live
+    ? selectRepresentativeOmm(catalog.entries.map((e) => e.omm))
+    : (sample.objects as OMMJsonObject[]);
   const featuredIds = new Set(
-    (sample.objects as OMMJsonObject[]).map((o) => Number(o.NORAD_CAT_ID)),
+    featuredObjects.map((o) => Number(o.NORAD_CAT_ID)),
   );
   for (const entry of catalog.entries) {
     if (featuredIds.has(entry.catalogId) && !seen.has(entry.catalogId)) {
@@ -199,7 +265,114 @@ export async function getConstellationSample(
     sourceUrl: catalog.sourceUrl,
     totalCatalogCount: total,
     sampleCount: picked.length,
+    live: catalog.live,
+    shellMedianAltKm: catalog.shellMedianAltKm,
     sats: picked,
+  };
+}
+
+async function fetchOneFreshObject(
+  saved: OMMJsonObject,
+  now: Date,
+): Promise<OMMJsonObject | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5_000);
+  try {
+    const res = await fetch(
+      `https://celestrak.org/NORAD/elements/gp.php?CATNR=${saved.NORAD_CAT_ID}&FORMAT=JSON`,
+      {
+        headers: { "User-Agent": TRACK_UA, Accept: "application/json" },
+        signal: controller.signal,
+        next: { revalidate: 60 * 60 },
+      },
+    );
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (!text.trimStart().startsWith("[")) return null;
+    const body = JSON.parse(text) as OMMJsonObject[];
+    const row = Array.isArray(body) ? body[0] : null;
+    if (!row || Number(row.NORAD_CAT_ID) !== Number(saved.NORAD_CAT_ID)) {
+      return null;
+    }
+    if (!isCatalogFresh([row], now, MAX_GP_EPOCH_AGE_DAYS)) return null;
+    return row;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function formatUtcDateLabel(date: Date): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+/**
+ * Loads the 12 featured operational Starlink ground tracks (3 per shell).
+ * Prefers dynamic selection from the live full CelesTrak catalog so decaying
+ * or deorbited craft are automatically replaced, falling back to individual
+ * CATNR fetches and finally the bundled operational snapshot.
+ * All initial 2D full-orbit polylines are propagated centered on `now`.
+ */
+export async function getGroundTracks(
+  now = new Date(),
+): Promise<GroundTrackSet> {
+  const catalog = await loadFullStarlinkCatalog();
+
+  if (catalog.live) {
+    const chosen = selectRepresentativeOmm(
+      catalog.entries.map((e) => e.omm),
+      { now, perShell: 3 },
+    );
+    const tracks = chosen
+      .map((omm) => trackForOmm(omm, now))
+      .filter((track): track is GroundTrack => track !== null);
+
+    if (tracks.length >= 4) {
+      const fetchedAt = new Date(catalog.fetchedUtc);
+      return {
+        fetchedUtc: catalog.fetchedUtc,
+        fetchedLabel: formatUtcDateLabel(fetchedAt),
+        sourceLabel: catalog.sourceLabel,
+        sourceUrl: catalog.sourceUrl,
+        subsetNote: LIVE_SUBSET_NOTE,
+        tracks,
+        shellMedianAltKm: catalog.shellMedianAltKm,
+        live: true,
+      };
+    }
+  }
+
+  // Fallback when full GROUP=starlink is rate-limited: refresh individual sample CATNRs
+  const saved = sample.objects as OMMJsonObject[];
+  const freshRows = await Promise.all(
+    saved.map((omm) => fetchOneFreshObject(omm, now)),
+  );
+  const freshCount = freshRows.filter((row) => row !== null).length;
+  const merged = saved.map((omm, idx) => freshRows[idx] ?? omm);
+  const tracks = merged
+    .map((omm) => trackForOmm(omm, now))
+    .filter((track): track is GroundTrack => track !== null);
+
+  const usedFresh = freshCount > 0;
+  return {
+    fetchedUtc: usedFresh ? now.toISOString() : sample.fetchedUtc,
+    fetchedLabel: usedFresh ? formatUtcDateLabel(now) : sample.fetchedLabel,
+    sourceLabel: usedFresh
+      ? "CelesTrak GP (OMM JSON), individual Starlink catalogue numbers"
+      : sample.sourceLabel,
+    sourceUrl: usedFresh
+      ? "https://celestrak.org/NORAD/elements/gp.php?FORMAT=JSON"
+      : sample.sourceUrl,
+    subsetNote: LIVE_SUBSET_NOTE,
+    tracks,
+    shellMedianAltKm: mergeShellAltitudes(computeShellMedianAltitudes(merged)),
+    live: usedFresh,
   };
 }
 
