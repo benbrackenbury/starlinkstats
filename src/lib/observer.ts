@@ -8,7 +8,6 @@ import {
   ecfToLookAngles,
   gstime,
   jday,
-  json2satrec,
   propagate,
   radiansToDegrees,
   shadowFraction,
@@ -143,22 +142,8 @@ export const QUICK_LOCATIONS: { label: string; lat: number; lon: number }[] = [
 ];
 
 const COMPASS_POINTS = [
-  "N",
-  "NNE",
-  "NE",
-  "ENE",
-  "E",
-  "ESE",
-  "SE",
-  "SSE",
-  "S",
-  "SSW",
-  "SW",
-  "WSW",
-  "W",
-  "WNW",
-  "NW",
-  "NNW",
+  "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+  "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
 ] as const;
 
 export function compassFromAzimuthDeg(azDeg: number): string {
@@ -476,8 +461,4 @@ export function writeStoredObserver(coords: ObserverLocation | null): void {
   } catch {
     /* ignore quota / private mode */
   }
-}
-
-export function satrecFromCompactTuple(tuple: CompactSatTuple): SatRec {
-  return json2satrec(expandCompactOmm(tuple));
 }

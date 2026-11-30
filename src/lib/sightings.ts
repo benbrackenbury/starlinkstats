@@ -14,6 +14,7 @@ import {
 } from "@/lib/sgp4";
 
 import { formatUtcDay } from "@/lib/format";
+import { compassFromAzimuthDeg } from "@/lib/observer";
 import { isCatalogFresh, MAX_GP_EPOCH_AGE_DAYS } from "@/lib/shellCatalog";
 
 const AU_KM = 149_597_870.7;
@@ -33,24 +34,6 @@ const MIN_EL_DEG = 10;
 const MAX_SUN_EL_DEG = -6;
 const MIN_TRAIN = 2;
 const SPLIT_GAP_MS = 3 * 60 * 1000;
-const COMPASS = [
-  "N",
-  "NNE",
-  "NE",
-  "ENE",
-  "E",
-  "ESE",
-  "SE",
-  "SSE",
-  "S",
-  "SSW",
-  "SW",
-  "WSW",
-  "W",
-  "WNW",
-  "NW",
-  "NNW",
-] as const;
 
 export type SatPass = {
   launchId: string;
@@ -112,13 +95,8 @@ export function launchIdFromObjectId(objectId: string) {
   return match?.[1] ?? objectId;
 }
 
-export function compassFromAzimuth(azDeg: number) {
-  const heading = ((azDeg % 360) + 360) % 360;
-  return COMPASS[Math.round(heading / 22.5) % 16];
-}
-
 export function bearing(azDeg: number) {
-  return `${compassFromAzimuth(azDeg)} (${Math.round(azDeg)}°)`;
+  return `${compassFromAzimuthDeg(azDeg)} (${Math.round(azDeg)}°)`;
 }
 
 export function clusterPasses(passes: SatPass[]): TrainSighting[] {

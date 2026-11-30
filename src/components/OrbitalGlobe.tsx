@@ -436,6 +436,45 @@ const SAT_POINTS_FRAG = /* glsl */ `
   }
 `;
 
+function poolEntry(
+  meta: SatelliteMeta,
+  satrec: SatRec,
+  isOverhead: boolean,
+  isFeatured: boolean,
+  altKm: number,
+): LivePoolEntry {
+  return {
+    meta,
+    satrec,
+    isOverhead,
+    isFeatured,
+    px: 0,
+    py: 0,
+    pz: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    altKm,
+    sunlit: true,
+    valid: false,
+    alpha: 0,
+    look: null,
+    serveRank: null,
+  };
+}
+
+function addHiddenLine(
+  scene: THREE.Scene,
+  color: THREE.ColorRepresentation,
+  opacity: number,
+) {
+  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+  const line = new THREE.Line(new THREE.BufferGeometry(), mat);
+  line.visible = false;
+  scene.add(line);
+  return { line, mat };
+}
+
 function isOccludedByEarth(
   camX: number,
   camY: number,
@@ -609,58 +648,42 @@ export function OrbitalGlobe({
     const featuredIds = new Set(tracks.map((t) => t.catalogId));
 
     // Add overhead sats first (marked as isOverhead=true for high-frequency updates)
+    const altKm = referenceAltKmRef.current;
     for (const tuple of overheadSats) {
       const omm = expandCompactOmm(tuple);
       const meta = satelliteMetaFromOmm(omm);
       try {
-        map.set(meta.catalogId, {
-          meta,
-          satrec: satrecFromOmm(omm),
-          isOverhead: true,
-          isFeatured: featuredIds.has(meta.catalogId),
-          px: 0,
-          py: 0,
-          pz: 0,
-          vx: 0,
-          vy: 0,
-          vz: 0,
-          altKm: referenceAltKmRef.current,
-          sunlit: true,
-          valid: false,
-          alpha: 0,
-          look: null,
-          serveRank: null,
-        });
+        map.set(
+          meta.catalogId,
+          poolEntry(
+            meta,
+            satrecFromOmm(omm),
+            true,
+            featuredIds.has(meta.catalogId),
+            altKm,
+          ),
+        );
       } catch {
         /* ignore invalid GP */
       }
     }
 
-    // Add global real constellation sats
     for (const tuple of constellationSats) {
       const catId = tuple[1];
       if (map.has(catId)) continue;
       const omm = expandCompactOmm(tuple);
       const meta = satelliteMetaFromOmm(omm);
       try {
-        map.set(meta.catalogId, {
-          meta,
-          satrec: satrecFromOmm(omm),
-          isOverhead: false,
-          isFeatured: featuredIds.has(meta.catalogId),
-          px: 0,
-          py: 0,
-          pz: 0,
-          vx: 0,
-          vy: 0,
-          vz: 0,
-          altKm: referenceAltKmRef.current,
-          sunlit: true,
-          valid: false,
-          alpha: 0,
-          look: null,
-          serveRank: null,
-        });
+        map.set(
+          meta.catalogId,
+          poolEntry(
+            meta,
+            satrecFromOmm(omm),
+            false,
+            featuredIds.has(meta.catalogId),
+            altKm,
+          ),
+        );
       } catch {
         /* ignore invalid GP */
       }
@@ -1025,33 +1048,9 @@ export function OrbitalGlobe({
       };
     });
 
-    // 7. Dynamic Selected Individual Satellite Visual Group (works for ANY of the 11,000+ sats!)
-    const selOrbitMat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.68,
-    });
-    const selOrbitLine = new THREE.Line(new THREE.BufferGeometry(), selOrbitMat);
-    selOrbitLine.visible = false;
-    scene.add(selOrbitLine);
-
-    const selTrailMat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.98,
-    });
-    const selTrailLine = new THREE.Line(new THREE.BufferGeometry(), selTrailMat);
-    selTrailLine.visible = false;
-    scene.add(selTrailLine);
-
-    const selFutureMat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.56,
-    });
-    const selFutureLine = new THREE.Line(new THREE.BufferGeometry(), selFutureMat);
-    selFutureLine.visible = false;
-    scene.add(selFutureLine);
+    const { line: selOrbitLine, mat: selOrbitMat } = addHiddenLine(scene, 0x38bdf8, 0.68);
+    const { line: selTrailLine, mat: selTrailMat } = addHiddenLine(scene, 0x38bdf8, 0.98);
+    const { line: selFutureLine, mat: selFutureMat } = addHiddenLine(scene, 0x38bdf8, 0.56);
 
     const selMarkerMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
     const selMarker = new THREE.Mesh(markerGeo, selMarkerMat);
@@ -1068,23 +1067,8 @@ export function OrbitalGlobe({
     selHalo.visible = false;
     scene.add(selHalo);
 
-    const nadirMat = new THREE.LineBasicMaterial({
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const nadirLine = new THREE.Line(new THREE.BufferGeometry(), nadirMat);
-    nadirLine.visible = false;
-    scene.add(nadirLine);
-
-    const footprintMat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const footprintRing = new THREE.Line(new THREE.BufferGeometry(), footprintMat);
-    footprintRing.visible = false;
-    scene.add(footprintRing);
+    const { line: nadirLine, mat: nadirMat } = addHiddenLine(scene, 0xffffff, 0.85);
+    const { line: footprintRing, mat: footprintMat } = addHiddenLine(scene, 0x38bdf8, 0.85);
 
     const groundPinGeo = new THREE.SphereGeometry(0.014, 12, 10);
     const groundPinMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -1092,17 +1076,8 @@ export function OrbitalGlobe({
     groundPin.visible = false;
     scene.add(groundPin);
 
-    // Line-of-sight beam from observer pin to selected individual satellite
-    const selObsLinkMat = new THREE.LineBasicMaterial({
-      color: 0x34d399,
-      transparent: true,
-      opacity: 0.92,
-    });
-    const selObsLinkLine = new THREE.Line(new THREE.BufferGeometry(), selObsLinkMat);
-    selObsLinkLine.visible = false;
-    scene.add(selObsLinkLine);
+    const { line: selObsLinkLine, mat: selObsLinkMat } = addHiddenLine(scene, 0x34d399, 0.92);
 
-    // 8. User Observer Beacon, 25° Serving Cone, 10° Horizon Ring & Live RF Downlink Beams
     const obsGroup = new THREE.Group();
     const obsPin = new THREE.Mesh(
       new THREE.SphereGeometry(0.017, 14, 12),
@@ -1121,39 +1096,21 @@ export function OrbitalGlobe({
     obsGroup.visible = false;
     scene.add(obsGroup);
 
-    const obsServeRingMat = new THREE.LineBasicMaterial({
-      color: palette.serving,
-      transparent: true,
-      opacity: 0.72,
-    });
-    const obsServeRing = new THREE.Line(new THREE.BufferGeometry(), obsServeRingMat);
-    obsServeRing.visible = false;
-    scene.add(obsServeRing);
-
-    const obsHorizonRingMat = new THREE.LineBasicMaterial({
-      color: palette.rim,
-      transparent: true,
-      opacity: 0.32,
-    });
-    const obsHorizonRing = new THREE.Line(
-      new THREE.BufferGeometry(),
-      obsHorizonRingMat,
+    const { line: obsServeRing, mat: obsServeRingMat } = addHiddenLine(
+      scene,
+      palette.serving,
+      0.72,
     );
-    obsHorizonRing.visible = false;
-    scene.add(obsHorizonRing);
-
-    // Primary #1 serving beam + secondary serving / visible sightlines
-    const primaryBeamMat = new THREE.LineBasicMaterial({
-      color: palette.servingPrimary,
-      transparent: true,
-      opacity: 0.92,
-    });
-    const primaryBeamLine = new THREE.Line(
-      new THREE.BufferGeometry(),
-      primaryBeamMat,
+    const { line: obsHorizonRing, mat: obsHorizonRingMat } = addHiddenLine(
+      scene,
+      palette.rim,
+      0.32,
     );
-    primaryBeamLine.visible = false;
-    scene.add(primaryBeamLine);
+    const { line: primaryBeamLine, mat: primaryBeamMat } = addHiddenLine(
+      scene,
+      palette.servingPrimary,
+      0.92,
+    );
 
     const secondaryBeamsMat = new THREE.LineBasicMaterial({
       color: palette.serving,

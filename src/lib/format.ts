@@ -9,14 +9,6 @@ const utcStamp = new Intl.DateTimeFormat("en-GB", {
   timeZone: "UTC",
 });
 
-const money = new Intl.NumberFormat("en-GB", {
-  style: "currency",
-  currency: "USD",
-  notation: "compact",
-  compactDisplay: "long",
-  maximumFractionDigits: 2,
-});
-
 const count = new Intl.NumberFormat("en-GB");
 
 export function formatUtcDay(iso: string) {
@@ -31,10 +23,6 @@ export function formatUtcStamp(iso: string) {
 export function formatLaunchWhen(iso: string, net?: boolean) {
   const stamp = formatUtcStamp(iso);
   return net ? `${stamp} (NET)` : stamp;
-}
-
-export function formatMoneyUsd(amount: number) {
-  return money.format(amount);
 }
 
 export function formatCount(n: number) {
