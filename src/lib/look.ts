@@ -2,6 +2,8 @@ import type { GeodeticLocation } from "satellite.js";
 import {
   geodeticToEcf,
   gstime,
+  radiansToDegrees,
+  sgp4,
   type SatRec,
 } from "@/lib/sgp4";
 
@@ -143,6 +145,69 @@ export function orbitCanReachElevation(
 }
 
 export type TimeSpan = { startMs: number; endMs: number };
+
+const OVERHEAD_MEAN_NOW_SKIP_DEG = -12;
+const OVERHEAD_MEAN_SOON_KEEP_DEG = 6;
+const OVERHEAD_RISE_EL_DEG = 6;
+const RISE_LOOKAHEAD_MS = 4 * 60_000;
+
+function sgp4ElevationDeg(
+  satrec: SatRec,
+  jd: number,
+  gmst: number,
+  obs: ObserverFrame,
+): number {
+  const pv = sgp4(satrec, minutesSinceEpoch(satrec, jd));
+  if (!pv?.position) return -90;
+  return radiansToDegrees(elevationFromEci(pv.position, gmst, obs));
+}
+
+/**
+ * Elevation used by the overhead API: 0°+ now, or a rising craft (>= 6° in 4 minutes).
+ * `screen` applies the mean-element skip used in production.
+ */
+export function overheadScoreDeg(
+  satrec: SatRec,
+  obs: ObserverFrame,
+  nowMs: number,
+  screen = true,
+): number {
+  const altKm = satrec.a * EARTH_RADIUS_KM - EARTH_RADIUS_KM;
+  if (screen && !orbitCanReachElevation(satrec.inclo, altKm, obs.latitude, 0)) {
+    return -90;
+  }
+
+  const jdNow = unixMsToJd(nowMs);
+  const jdSoon = unixMsToJd(nowMs + RISE_LOOKAHEAD_MS);
+  const gmstNow = gstime(jdNow);
+  const gmstSoon = gstime(jdSoon);
+
+  if (screen) {
+    const meanNow = meanEciKm(satrec, minutesSinceEpoch(satrec, jdNow));
+    const meanSoon = meanEciKm(satrec, minutesSinceEpoch(satrec, jdSoon));
+    const meanElNow = meanNow
+      ? radiansToDegrees(elevationFromEci(meanNow, gmstNow, obs))
+      : -90;
+    const meanElSoon = meanSoon
+      ? radiansToDegrees(elevationFromEci(meanSoon, gmstSoon, obs))
+      : -90;
+    if (
+      meanElNow < OVERHEAD_MEAN_NOW_SKIP_DEG &&
+      meanElSoon < OVERHEAD_MEAN_SOON_KEEP_DEG
+    ) {
+      return -90;
+    }
+  }
+
+  let bestEl = sgp4ElevationDeg(satrec, jdNow, gmstNow, obs);
+  if (bestEl < 0) {
+    const elSoon = sgp4ElevationDeg(satrec, jdSoon, gmstSoon, obs);
+    if (elSoon >= OVERHEAD_RISE_EL_DEG) {
+      bestEl = Math.max(bestEl, elSoon - OVERHEAD_RISE_EL_DEG);
+    }
+  }
+  return bestEl;
+}
 
 export function spansFromHits(
   hits: number[],

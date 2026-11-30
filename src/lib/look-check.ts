@@ -17,6 +17,7 @@ import {
   minutesSinceEpoch,
   observerFrame,
   orbitCanReachElevation,
+  overheadScoreDeg,
   spansFromHits,
   unixMsToJd,
 } from "./look";
@@ -108,5 +109,58 @@ for (const row of sample.objects as OMMJsonObject[]) {
   flush();
 }
 assert.equal(covered, brutePeaks, `candidate windows must cover every 10° pass (${covered}/${brutePeaks})`);
+
+const recs = (sample.objects as OMMJsonObject[]).map((row) => ({
+  id: Number(row.NORAD_CAT_ID),
+  satrec: json2satrec(row),
+}));
+const overheadCases = [
+  { lat: 51.5074, lon: -0.1278, at: "2026-11-30T20:00:00Z" },
+  { lat: 40.7, lon: -74.0, at: "2026-11-30T03:30:00Z" },
+  { lat: 28.5, lon: -80.6, at: "2026-11-30T11:00:00Z" },
+  { lat: -33.87, lon: 151.21, at: "2026-11-27T18:00:00Z" },
+];
+for (let t = horizonStart; t < horizonStart + 6 * 60 * 60 * 1000; t += 10 * 60_000) {
+  overheadCases.push({
+    lat: 40.7,
+    lon: -74.0,
+    at: new Date(t).toISOString(),
+  });
+}
+let overheadBrute = 0;
+let overheadRising = 0;
+for (const spot of overheadCases) {
+  const frameAt = observerFrame({
+    latitude: degreesToRadians(spot.lat),
+    longitude: degreesToRadians(spot.lon),
+    height: 0,
+  });
+  const nowMs = Date.parse(spot.at);
+  const bruteIds: number[] = [];
+  const screenedIds: number[] = [];
+  for (const rec of recs) {
+    const brute = overheadScoreDeg(rec.satrec, frameAt, nowMs, false);
+    const screened = overheadScoreDeg(rec.satrec, frameAt, nowMs, true);
+    if (brute >= 0) {
+      bruteIds.push(rec.id);
+      overheadBrute += 1;
+      const pvNow = propagate(rec.satrec, new Date(nowMs));
+      if (pvNow?.position) {
+        const elNow = radiansToDegrees(
+          lookFromEci(pvNow.position, gstime(unixMsToJd(nowMs)), frameAt).elevation,
+        );
+        if (elNow < 0) overheadRising += 1;
+      }
+    }
+    if (screened >= 0) screenedIds.push(rec.id);
+    assert.ok(
+      brute < 0 || screened >= 0,
+      `screen dropped ${rec.id} at ${spot.at} ${spot.lat},${spot.lon}`,
+    );
+  }
+  assert.deepEqual(screenedIds.sort((a, b) => a - b), bruteIds.sort((a, b) => a - b));
+}
+assert.ok(overheadBrute > 0, "overhead ID check must see at least one satellite above the horizon");
+assert.ok(overheadRising > 0, "overhead ID check must include a rising satellite");
 
 console.log("look check ok");
