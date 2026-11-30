@@ -49,7 +49,7 @@ export type GeoPosition = {
 };
 
 /** Even step count so the midpoint sample (i = steps / 2) lands exactly on centerDate. */
-const FULL_ORBIT_STEPS = 96;
+export const FULL_ORBIT_STEPS = 96;
 
 export function lonToX(lon: number) {
   return lon + 180;
