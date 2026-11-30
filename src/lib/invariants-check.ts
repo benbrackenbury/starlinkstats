@@ -48,7 +48,6 @@ import {
 } from "./orbital3d";
 import {
   clusterPasses,
-  compassFromAzimuth,
   launchIdFromObjectId,
 } from "./sightings";
 import {
@@ -236,10 +235,7 @@ function greatCircleAzimuthDeg(
 }
 
 {
-  // Duplicate compass helpers agree, and wrap 360° onto 16 winds
-  for (let az = -720; az <= 720; az += 1) {
-    assert.equal(compassFromAzimuthDeg(az), compassFromAzimuth(az));
-  }
+  // Compass winds wrap 360° onto 16 points
   assert.equal(compassFromAzimuthDeg(0), "N");
   assert.equal(compassFromAzimuthDeg(360), "N");
   assert.equal(compassFromAzimuthDeg(-11.25), "N");
@@ -639,10 +635,10 @@ function greatCircleAzimuthDeg(
 
 {
   // Claim: "rising within 4 minutes" means elevation will be ≥ 0.
-  // The scan requires elSoon ≥ 6° and then stores elSoon−6.
-  const overheadScan = readLib("constellation.ts");
-  assert.match(overheadScan, /elSoon >= 6/);
-  assert.match(overheadScan, /elSoon - 6/);
+  // The scan requires soon-elevation ≥ 6° and then stores that minus 6.
+  const overheadScan = readLib("look.ts");
+  assert.match(overheadScan, /OVERHEAD_RISE_EL_DEG = 6/);
+  assert.match(overheadScan, /elSoon - OVERHEAD_RISE_EL_DEG/);
 }
 
 {

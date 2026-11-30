@@ -1,13 +1,12 @@
 import type { OMMJsonObject } from "satellite.js";
 import {
-  eciToEcf,
-  ecfToLookAngles,
-  gstime,
   json2satrec,
-  propagate,
-  radiansToDegrees,
   type SatRec,
 } from "@/lib/sgp4";
+import {
+  observerFrame,
+  overheadScoreDeg,
+} from "@/lib/look";
 import sample from "@/data/celestrak-starlink-sample.json";
 import {
   trackForOmm,
@@ -377,8 +376,9 @@ export async function getGroundTracks(
 }
 
 /**
- * Scans the entire live Starlink catalog (~11,000 satellites) via SGP4 to find
- * every satellite currently above the observer's horizon or rising within 4 minutes.
+ * Finds satellites above the observer's horizon, or rising within 4 minutes.
+ * Mean-element geometry screens the ~11,000-satellite catalog; SGP4 runs only
+ * on the nearby remainder.
  */
 export async function getOverheadCatalog(
   lat: number,
@@ -393,34 +393,12 @@ export async function getOverheadCatalog(
   }
 
   const catalog = await loadFullStarlinkCatalog();
-  const obsRad = observerGeodetic(lat, lon);
-  const gmstNow = gstime(now);
-  const soon = new Date(now.getTime() + 4 * 60_000);
-  const gmstSoon = gstime(soon);
-
+  const frame = observerFrame(observerGeodetic(lat, lon));
+  const nowMs = now.getTime();
   const candidates: { entry: CatalogEntry; bestEl: number }[] = [];
 
   for (const entry of catalog.entries) {
-    const pvNow = propagate(entry.satrec, now);
-    let bestEl = -90;
-
-    if (pvNow?.position) {
-      const lookNow = ecfToLookAngles(obsRad, eciToEcf(pvNow.position, gmstNow));
-      bestEl = radiansToDegrees(lookNow.elevation);
-    }
-
-    // Also include satellites approaching the sky in the next 4 minutes
-    if (bestEl < 0) {
-      const pvSoon = propagate(entry.satrec, soon);
-      if (pvSoon?.position) {
-        const lookSoon = ecfToLookAngles(obsRad, eciToEcf(pvSoon.position, gmstSoon));
-        const elSoon = radiansToDegrees(lookSoon.elevation);
-        if (elSoon >= 6) {
-          bestEl = Math.max(bestEl, elSoon - 6);
-        }
-      }
-    }
-
+    const bestEl = overheadScoreDeg(entry.satrec, frame, nowMs, true);
     if (bestEl >= 0) {
       candidates.push({ entry, bestEl });
     }
