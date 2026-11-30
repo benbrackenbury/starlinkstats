@@ -8,7 +8,7 @@ export const maxDuration = 60;
 const sightingsFor = unstable_cache(
   async (lat: string, lon: string, _minute: string) =>
     findTrainSightings(Number(lat), Number(lon)),
-  ["train-sightings-v1"],
+  ["train-sightings-v2"],
   { revalidate: 60 },
 );
 

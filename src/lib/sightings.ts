@@ -6,12 +6,22 @@ import {
   gstime,
   jday,
   json2satrec,
-  propagate,
   radiansToDegrees,
+  sgp4,
   shadowFraction,
   sunPos,
   type SatRec,
 } from "@/lib/sgp4";
+import {
+  lookFromEci,
+  minutesSinceEpoch,
+  observerFrame,
+  orbitCanReachElevation,
+  spansFromHits,
+  unixMsToJd,
+  type EciVec,
+  type ObserverFrame,
+} from "@/lib/look";
 
 import { formatUtcDay } from "@/lib/format";
 import { compassFromAzimuthDeg } from "@/lib/observer";
@@ -30,7 +40,11 @@ const GP_TTL_MS = 2 * 60 * 60 * 1000;
 const HORIZON_MS = 48 * 60 * 60 * 1000;
 const SUN_STEP_MS = 5 * 60 * 1000;
 const SAT_STEP_MS = 30_000;
+const COARSE_STEP_MS = 90_000;
+const COARSE_EL_MARGIN_DEG = 8;
+const REFINE_PAD_MS = 4 * 60_000;
 const MIN_EL_DEG = 10;
+const EARTH_ROT_RAD_PER_MS = 7.292115146706979e-8;
 const MAX_SUN_EL_DEG = -6;
 const MIN_TRAIN = 2;
 const SPLIT_GAP_MS = 3 * 60 * 1000;
@@ -222,14 +236,62 @@ type VisibleSample = {
   rangeKm: number;
 };
 
+type SunTable = {
+  startMs: number;
+  stepMs: number;
+  rsun: EciVec[];
+};
+
+function buildSunTable(startMs: number, endMs: number, stepMs: number): SunTable {
+  const rsun: EciVec[] = [];
+  for (let t = startMs; t <= endMs; t += stepMs) {
+    rsun.push(sunPos(unixMsToJd(t)).rsun);
+  }
+  return { startMs, stepMs, rsun };
+}
+
+function sunRsunAt(table: SunTable, tMs: number): EciVec {
+  const i = Math.max(
+    0,
+    Math.min(
+      table.rsun.length - 1,
+      Math.round((tMs - table.startMs) / table.stepMs),
+    ),
+  );
+  return table.rsun[i];
+}
+
 function passesForSat(
   satrec: SatRec,
   observer: GeodeticLocation,
   windows: { startMs: number; endMs: number }[],
+  sunTable: SunTable,
+  frame: ObserverFrame,
 ): Omit<SatPass, "launchId" | "name" | "catalogId">[] {
   const found: Omit<SatPass, "launchId" | "name" | "catalogId">[] = [];
+  const altKm = satrec.a * 6378.135 - 6378.135;
+  if (!orbitCanReachElevation(satrec.inclo, altKm, observer.latitude, MIN_EL_DEG)) {
+    return found;
+  }
 
   for (const window of windows) {
+    const hits: number[] = [];
+    const gmst0 = gstime(unixMsToJd(window.startMs));
+    for (let t = window.startMs; t <= window.endMs; t += COARSE_STEP_MS) {
+      const jd = unixMsToJd(t);
+      const pv = sgp4(satrec, minutesSinceEpoch(satrec, jd));
+      if (!pv?.position) continue;
+      const gmst = gmst0 + EARTH_ROT_RAD_PER_MS * (t - window.startMs);
+      const el = radiansToDegrees(lookFromEci(pv.position, gmst, frame).elevation);
+      if (el >= MIN_EL_DEG - COARSE_EL_MARGIN_DEG) hits.push(t);
+    }
+    const refine = spansFromHits(
+      hits,
+      REFINE_PAD_MS,
+      window.startMs,
+      window.endMs,
+    );
+
     let run: VisibleSample[] = [];
     const flush = () => {
       if (run.length === 0) return;
@@ -249,34 +311,36 @@ function passesForSat(
       run = [];
     };
 
-    for (let t = window.startMs; t <= window.endMs; t += SAT_STEP_MS) {
-      const date = new Date(t);
-      const pv = propagate(satrec, date);
-      if (!pv?.position) {
-        flush();
-        continue;
+    for (const span of refine) {
+      run = [];
+      const gmst0 = gstime(unixMsToJd(span.startMs));
+      for (let t = span.startMs; t <= span.endMs; t += SAT_STEP_MS) {
+        const jd = unixMsToJd(t);
+        const pv = sgp4(satrec, minutesSinceEpoch(satrec, jd));
+        if (!pv?.position) {
+          flush();
+          continue;
+        }
+        const gmst = gmst0 + EARTH_ROT_RAD_PER_MS * (t - span.startMs);
+        const look = lookFromEci(pv.position, gmst, frame);
+        const el = radiansToDegrees(look.elevation);
+        if (el < MIN_EL_DEG) {
+          flush();
+          continue;
+        }
+        if (shadowFraction(sunRsunAt(sunTable, t), pv.position) >= 1) {
+          flush();
+          continue;
+        }
+        run.push({
+          t,
+          az: radiansToDegrees(look.azimuth),
+          el,
+          rangeKm: look.rangeSat,
+        });
       }
-      const look = ecfToLookAngles(
-        observer,
-        eciToEcf(pv.position, gstime(date)),
-      );
-      const el = radiansToDegrees(look.elevation);
-      if (el < MIN_EL_DEG) {
-        flush();
-        continue;
-      }
-      if (shadowFraction(sunPos(jday(date)).rsun, pv.position) >= 1) {
-        flush();
-        continue;
-      }
-      run.push({
-        t,
-        az: radiansToDegrees(look.azimuth),
-        el,
-        rangeKm: look.rangeSat,
-      });
+      flush();
     }
-    flush();
   }
   return found;
 }
@@ -425,6 +489,12 @@ export async function findTrainSightings(
   const gp = await loadStarlinkGp();
   const observer = observerAt(lat, lon);
   const nights = darkWindows(now, observer);
+  const frame = observerFrame(observer);
+  const sunTable = buildSunTable(
+    now.getTime(),
+    now.getTime() + HORIZON_MS,
+    SUN_STEP_MS,
+  );
   const launches = new Set(
     gp.objects.map((omm) => launchIdFromObjectId(String(omm.OBJECT_ID))),
   );
@@ -433,7 +503,7 @@ export async function findTrainSightings(
   if (nights.length > 0) {
     for (const omm of gp.objects) {
       const satrec = json2satrec(omm);
-      const satPasses = passesForSat(satrec, observer, nights);
+      const satPasses = passesForSat(satrec, observer, nights, sunTable, frame);
       for (const pass of satPasses) {
         passes.push({
           ...pass,

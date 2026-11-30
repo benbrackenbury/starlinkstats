@@ -1,13 +1,19 @@
 import type { OMMJsonObject } from "satellite.js";
 import {
-  eciToEcf,
-  ecfToLookAngles,
   gstime,
   json2satrec,
-  propagate,
   radiansToDegrees,
+  sgp4,
   type SatRec,
 } from "@/lib/sgp4";
+import {
+  elevationFromEci,
+  meanEciKm,
+  minutesSinceEpoch,
+  observerFrame,
+  orbitCanReachElevation,
+  unixMsToJd,
+} from "@/lib/look";
 import sample from "@/data/celestrak-starlink-sample.json";
 import {
   trackForOmm,
@@ -377,8 +383,9 @@ export async function getGroundTracks(
 }
 
 /**
- * Scans the entire live Starlink catalog (~11,000 satellites) via SGP4 to find
- * every satellite currently above the observer's horizon or rising within 4 minutes.
+ * Finds satellites above the observer's horizon, or rising within 4 minutes.
+ * Mean-element geometry screens the ~11,000-satellite catalog; SGP4 runs only
+ * on the nearby remainder.
  */
 export async function getOverheadCatalog(
   lat: number,
@@ -394,27 +401,38 @@ export async function getOverheadCatalog(
 
   const catalog = await loadFullStarlinkCatalog();
   const obsRad = observerGeodetic(lat, lon);
-  const gmstNow = gstime(now);
-  const soon = new Date(now.getTime() + 4 * 60_000);
-  const gmstSoon = gstime(soon);
+  const frame = observerFrame(obsRad);
+  const jdNow = unixMsToJd(now.getTime());
+  const jdSoon = unixMsToJd(now.getTime() + 4 * 60_000);
+  const gmstNow = gstime(jdNow);
+  const gmstSoon = gstime(jdSoon);
 
   const candidates: { entry: CatalogEntry; bestEl: number }[] = [];
 
   for (const entry of catalog.entries) {
-    const pvNow = propagate(entry.satrec, now);
+    const altKm = entry.satrec.a * 6378.135 - 6378.135;
+    if (!orbitCanReachElevation(entry.satrec.inclo, altKm, obsRad.latitude, 0)) {
+      continue;
+    }
+
+    const meanNow = meanEciKm(entry.satrec, minutesSinceEpoch(entry.satrec, jdNow));
+    const meanSoon = meanEciKm(entry.satrec, minutesSinceEpoch(entry.satrec, jdSoon));
+    const meanElNow = meanNow ? radiansToDegrees(elevationFromEci(meanNow, gmstNow, frame)) : -90;
+    const meanElSoon = meanSoon ? radiansToDegrees(elevationFromEci(meanSoon, gmstSoon, frame)) : -90;
+    // Mean-element screen with margin; SGP4 only for craft that could be up now or in 4 minutes
+    if (meanElNow < -12 && meanElSoon < 6) continue;
+
+    const pvNow = sgp4(entry.satrec, minutesSinceEpoch(entry.satrec, jdNow));
     let bestEl = -90;
 
     if (pvNow?.position) {
-      const lookNow = ecfToLookAngles(obsRad, eciToEcf(pvNow.position, gmstNow));
-      bestEl = radiansToDegrees(lookNow.elevation);
+      bestEl = radiansToDegrees(elevationFromEci(pvNow.position, gmstNow, frame));
     }
 
-    // Also include satellites approaching the sky in the next 4 minutes
     if (bestEl < 0) {
-      const pvSoon = propagate(entry.satrec, soon);
+      const pvSoon = sgp4(entry.satrec, minutesSinceEpoch(entry.satrec, jdSoon));
       if (pvSoon?.position) {
-        const lookSoon = ecfToLookAngles(obsRad, eciToEcf(pvSoon.position, gmstSoon));
-        const elSoon = radiansToDegrees(lookSoon.elevation);
+        const elSoon = radiansToDegrees(elevationFromEci(pvSoon.position, gmstSoon, frame));
         if (elSoon >= 6) {
           bestEl = Math.max(bestEl, elSoon - 6);
         }
