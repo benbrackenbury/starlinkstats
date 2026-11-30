@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 
-export const ICON_BG = "#141414";
-export const ICON_FG = "#f6f6f6";
+const ICON_BG = "#141414";
+const ICON_FG = "#f6f6f6";
 
 export function appIconResponse(size: number) {
   const dot = Math.round(size * 0.28);

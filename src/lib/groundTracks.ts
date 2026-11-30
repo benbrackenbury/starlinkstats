@@ -48,12 +48,8 @@ export type GeoPosition = {
   altKm: number;
 };
 
-export type LiveFix = GeoPosition & {
-  headingDeg: number;
-};
-
 /** Even step count so the midpoint sample (i = steps / 2) lands exactly on centerDate. */
-export const FULL_ORBIT_STEPS = 96;
+const FULL_ORBIT_STEPS = 96;
 
 export function lonToX(lon: number) {
   return lon + 180;

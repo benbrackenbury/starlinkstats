@@ -150,7 +150,4 @@ export const themeBootScript = `(function(){
     metas[0].setAttribute('content',color);
     for(var t=1;t<metas.length;t++) metas[t].parentNode.removeChild(metas[t]);
   }
-  if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    root.classList.add('reveal-pending');
-  }
 })();`;
