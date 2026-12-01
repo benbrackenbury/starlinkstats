@@ -9,7 +9,9 @@ export async function GET() {
     const payload = await getConstellationSample(1600);
     return NextResponse.json(payload, {
       headers: {
-        "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=7200",
+        "Cache-Control": payload.live
+          ? "public, s-maxage=3600, stale-while-revalidate=7200"
+          : "public, max-age=0, s-maxage=0, must-revalidate",
       },
     });
   } catch (error) {

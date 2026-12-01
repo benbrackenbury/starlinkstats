@@ -31,6 +31,7 @@ import {
   type ConstellationPayload,
   type OverheadPayload,
 } from "@/lib/observer";
+import { parseGpText } from "@/lib/gpCatalog";
 
 const CATALOG_SOURCES = [
   {
@@ -39,8 +40,13 @@ const CATALOG_SOURCES = [
     timeoutMs: 12_000,
   },
   {
-    url: "https://raw.githubusercontent.com/satvisorcom/satvisor-data/master/celestrak/json/starlink.json",
-    label: "CelesTrak GP mirror (Starlink constellation)",
+    url: "https://raw.githubusercontent.com/astrion-tech/celestrak-mirror/main/tle/starlink.tle",
+    label: "CelesTrak GP TLE mirror (Starlink constellation)",
+    timeoutMs: 10_000,
+  },
+  {
+    url: "https://cdn.jsdelivr.net/gh/astrion-tech/celestrak-mirror@main/tle/starlink.tle",
+    label: "CelesTrak GP TLE CDN (Starlink constellation)",
     timeoutMs: 10_000,
   },
 ] as const;
@@ -106,55 +112,91 @@ function buildEntries(objects: OMMJsonObject[]): CatalogEntry[] {
   return entries;
 }
 
+async function fetchOneSource(
+  source: (typeof CATALOG_SOURCES)[number],
+  now: Date,
+  outerSignal?: AbortSignal,
+): Promise<CatalogCache | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), source.timeoutMs);
+  const onOuterAbort = () => controller.abort();
+  outerSignal?.addEventListener("abort", onOuterAbort, { once: true });
+  try {
+    const res = await fetch(source.url, {
+      headers: {
+        "User-Agent": "starlink-dashboard/0.1 (constellation)",
+        Accept: "application/json, text/plain;q=0.9, */*;q=0.8",
+      },
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      console.warn(`GP source "${source.label}" HTTP ${res.status}.`);
+      return null;
+    }
+    const body = parseGpText(await res.text());
+    if (!body || body.length <= 50) return null;
+
+    const entries = buildEntries(body);
+    if (entries.length <= 50) return null;
+
+    const ommList = entries.map((e) => e.omm);
+    if (!isCatalogFresh(ommList, now, MAX_GP_EPOCH_AGE_DAYS)) {
+      console.warn(
+        `Skipping stale GP source "${source.label}" (median epoch older than ${MAX_GP_EPOCH_AGE_DAYS}d).`,
+      );
+      return null;
+    }
+
+    return {
+      at: Date.now(),
+      fetchedUtc: now.toISOString(),
+      sourceLabel: source.label,
+      sourceUrl: CATALOG_SOURCES[0].url,
+      live: true,
+      shellMedianAltKm: mergeShellAltitudes(
+        computeShellMedianAltitudes(ommList),
+      ),
+      entries,
+    };
+  } catch (error) {
+    if (!outerSignal?.aborted) {
+      console.warn(
+        `GP source "${source.label}" failed:`,
+        error instanceof Error ? error.message : error,
+      );
+    }
+    return null;
+  } finally {
+    clearTimeout(timer);
+    outerSignal?.removeEventListener("abort", onOuterAbort);
+  }
+}
+
+function firstLiveCatalog(now: Date): Promise<CatalogCache | null> {
+  const cancel = new AbortController();
+  return new Promise((resolve) => {
+    let pending = CATALOG_SOURCES.length;
+    let settled = false;
+    for (const source of CATALOG_SOURCES) {
+      void fetchOneSource(source, now, cancel.signal).then((cache) => {
+        if (!settled && cache) {
+          settled = true;
+          cancel.abort();
+          resolve(cache);
+          return;
+        }
+        pending -= 1;
+        if (!settled && pending === 0) resolve(null);
+      });
+    }
+  });
+}
+
 async function fetchCatalogFresh(): Promise<CatalogCache> {
   const now = new Date();
-
-  for (const source of CATALOG_SOURCES) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), source.timeoutMs);
-    try {
-      const res = await fetch(source.url, {
-        headers: {
-          "User-Agent": "starlink-dashboard/0.1 (constellation)",
-          Accept: "application/json",
-        },
-        signal: controller.signal,
-      });
-      if (!res.ok) continue;
-      const text = await res.text();
-      if (!text.trimStart().startsWith("[")) continue;
-      const body = JSON.parse(text) as OMMJsonObject[];
-      if (!Array.isArray(body) || body.length <= 50) continue;
-
-      const entries = buildEntries(body);
-      if (entries.length <= 50) continue;
-
-      const ommList = entries.map((e) => e.omm);
-      // Reject stale mirrors (e.g. months-old snapshots) whose LEO SGP4 positions drift wildly
-      if (!isCatalogFresh(ommList, now, MAX_GP_EPOCH_AGE_DAYS)) {
-        console.warn(
-          `Skipping stale GP source "${source.label}" (median epoch older than ${MAX_GP_EPOCH_AGE_DAYS}d).`,
-        );
-        continue;
-      }
-
-      return {
-        at: Date.now(),
-        fetchedUtc: now.toISOString(),
-        sourceLabel: source.label,
-        sourceUrl: CATALOG_SOURCES[0].url,
-        live: true,
-        shellMedianAltKm: mergeShellAltitudes(
-          computeShellMedianAltitudes(ommList),
-        ),
-        entries,
-      };
-    } catch {
-      /* fall through to next source */
-    } finally {
-      clearTimeout(timer);
-    }
-  }
+  const live = await firstLiveCatalog(now);
+  if (live) return live;
 
   // Keep serving a previously fetched live cache for up to 24h rather than downgrading on transient rate-limits
   if (
