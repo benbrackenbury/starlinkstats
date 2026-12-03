@@ -2,6 +2,27 @@ export function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
 }
 
+export function agedVelocity(
+  velocity: number,
+  lastT: number,
+  now: number,
+  staleMs = 100,
+) {
+  return now - lastT > staleMs ? 0 : velocity;
+}
+
+/** Same caps as the mobile sheet: min(64dvh, 540px, 100dvh - 12.25rem). */
+export function sheetSnapHeights(
+  viewportH: number,
+  bottomGap: number,
+  rem: number,
+) {
+  const maxH = Math.max(0, viewportH - bottomGap - 8);
+  const cssCap = Math.max(0, viewportH - 12.25 * rem);
+  const midH = Math.min(viewportH * 0.64, 540, cssCap, maxH);
+  return { maxH, midH };
+}
+
 export function settleSheet(
   currentH: number,
   velocity: number,

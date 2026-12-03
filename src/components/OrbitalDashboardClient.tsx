@@ -42,7 +42,7 @@ import {
 } from "@/lib/observer";
 import { pressProps } from "@/lib/press";
 import { patchQuery } from "@/lib/query";
-import { clamp, settleSheet } from "@/lib/sheetSnap";
+import { agedVelocity, clamp, settleSheet, sheetSnapHeights } from "@/lib/sheetSnap";
 
 type DrawerPanelId =
   | "mysky"
@@ -76,10 +76,10 @@ type SheetDrag = {
 };
 
 function sheetHeights(el: HTMLElement) {
+  const rem =
+    Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
   const bottomGap = window.innerHeight - el.getBoundingClientRect().bottom;
-  const maxH = Math.max(180, window.innerHeight - bottomGap - 8);
-  const midH = Math.min(window.innerHeight * 0.64, 540, maxH);
-  return { maxH, midH };
+  return sheetSnapHeights(window.innerHeight, bottomGap, rem);
 }
 
 function ExpandIcon() {
@@ -678,6 +678,7 @@ export function OrbitalDashboardClient({
 
   const onSheetPointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
+    if (sheetDragRef.current) return;
     if (!window.matchMedia(SHEET_MQ).matches) return;
     if ((event.target as Element | null)?.closest("button")) return;
     const el = drawerRef.current;
@@ -717,27 +718,31 @@ export function OrbitalDashboardClient({
     }
     const el = drawerRef.current;
     if (!el) return;
-    const nextH = clamp(drag.startH - dy, 120, drag.maxH);
+    const minH = Math.min(120, drag.midH * 0.45);
+    const nextH = clamp(drag.startH - dy, minH, drag.maxH);
     el.style.height = `${nextH}px`;
     el.style.maxHeight = "none";
   }, []);
 
-  const onSheetLostPointerCapture = useCallback(() => {
+  const onSheetLostPointerCapture = useCallback((
+    event: PointerEvent<HTMLDivElement>,
+  ) => {
     const drag = sheetDragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
     sheetDragRef.current = null;
     const el = drawerRef.current;
     if (el) el.style.transition = "";
     setSheetDragging(false);
-    if (!drag) return;
     if (!drag.moved) return;
+    const minH = Math.min(120, drag.midH * 0.45);
     const currentH = clamp(
       drag.startH - (drag.lastY - drag.startY),
-      120,
+      minH,
       drag.maxH,
     );
     const snap = settleSheet(
       currentH,
-      drag.velocity,
+      agedVelocity(drag.velocity, drag.lastT, performance.now()),
       drawerExpandedRef.current,
       drag.maxH,
       drag.midH,
