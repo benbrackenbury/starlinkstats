@@ -66,6 +66,9 @@ function Chart({
     { key: "customers", color: "var(--shell-43)" },
     { key: "starmindRevenue", color: "var(--shell-97)" },
   ];
+  const dollarMax = Math.max(
+    ...rows.flatMap((row) => [row.revenue, row.starmindRevenue]),
+  );
 
   const splitX =
     split > 0
@@ -124,7 +127,10 @@ function Chart({
       ) : null}
 
       {bands.map((band) => {
-        const max = Math.max(...rows.map((row) => row[band.key]));
+        const max =
+          band.key === "revenue" || band.key === "starmindRevenue"
+            ? dollarMax
+            : Math.max(...rows.map((row) => row[band.key]));
         const pt = coordsFor(cursor, band.key, max);
         return (
           <g key={band.key}>
@@ -193,7 +199,11 @@ export function OutlookPanel() {
               decimals={2}
             />
           </div>
-          <p className="sub">{finance.revenueLabel}</p>
+          <p className="sub">
+            {point.starmindRevenue > 0
+              ? finance.combinedRevenueLabel
+              : finance.revenueLabel}
+          </p>
           {point.starmindRevenue > 0 ? (
             <p className="outlook-mix">
               Starlink ${mixBillions(point.connectivityRevenue)}B

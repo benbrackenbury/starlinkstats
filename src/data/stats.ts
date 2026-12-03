@@ -119,6 +119,7 @@ export const launches = {
 
 export const finance = {
   revenueLabel: "Connectivity revenue, trailing twelve months",
+  combinedRevenueLabel: "Starlink plus Starmind estimate, trailing twelve months",
   profitLabel: "Connectivity operating income, trailing twelve months",
   customersLabel: "Starlink subscribers (service lines)",
   caveat:

@@ -40,7 +40,13 @@ assert.equal(
   withStarmind.revenue,
   withStarmind.connectivityRevenue + withStarmind.starmindRevenue,
 );
-assert.equal(withStarmind.profit < withStarmind.revenue, true);
+const prevReported = atIndex(monthIndex(2025, 12));
+const steps = withStarmind.index - last.index;
+const span = last.index - prevReported.index;
+assert.equal(
+  withStarmind.profit,
+  last.profit * Math.pow(last.profit / prevReported.profit, steps / span),
+);
 
 const rows = series();
 assert.equal(rows[0].index, RANGE.start);
