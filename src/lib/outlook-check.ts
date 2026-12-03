@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { starmind } from "../data/stats";
 import {
   atIndex,
   defaultIndex,
@@ -6,6 +7,7 @@ import {
   monthIndex,
   RANGE,
   series,
+  starmindAt,
 } from "./outlook";
 
 assert.equal(monthIndex(2023, 12), 2023 * 12 + 11);
@@ -20,8 +22,25 @@ assert.equal(lerpLog(100, 100, 0.5), 100);
 
 const later = atIndex(monthIndex(2027, 3));
 const last = atIndex(RANGE.lastReported);
-assert.ok(later.revenue > last.revenue);
+assert.ok(later.connectivityRevenue > last.connectivityRevenue);
 assert.ok(later.customers > last.customers);
+assert.equal(later.starmindGw, 0);
+assert.equal(later.revenue, later.connectivityRevenue);
+
+assert.equal(starmind.inOrbit, 0);
+assert.equal(starmindAt(monthIndex(2027, 9)).gw, 0);
+assert.equal(starmindAt(monthIndex(2029, 12)).gw, 1);
+assert.equal(starmindAt(monthIndex(2030, 12)).gw, 1);
+assert.equal(starmindAt(monthIndex(2029, 12)).revenue, 40_000_000_000);
+
+const withStarmind = atIndex(monthIndex(2029, 12));
+assert.equal(withStarmind.starmindGw, 1);
+assert.equal(withStarmind.starmindRevenue, 40_000_000_000);
+assert.equal(
+  withStarmind.revenue,
+  withStarmind.connectivityRevenue + withStarmind.starmindRevenue,
+);
+assert.equal(withStarmind.profit < withStarmind.revenue, true);
 
 const rows = series();
 assert.equal(rows[0].index, RANGE.start);

@@ -2,7 +2,7 @@
 
 import { useId, useMemo, useState } from "react";
 import { Odometer } from "@/components/Odometer";
-import { finance } from "@/data/stats";
+import { finance, starmind } from "@/data/stats";
 import { pressProps } from "@/lib/press";
 import {
   atIndex,
@@ -14,7 +14,7 @@ import {
 
 const CHART = { w: 680, h: 196, padX: 12, padY: 16 };
 
-type SeriesKey = "revenue" | "profit" | "customers";
+type SeriesKey = "revenue" | "profit" | "customers" | "starmindRevenue";
 
 function coordsFor(row: MonthPoint, key: SeriesKey, max: number) {
   const innerW = CHART.w - CHART.padX * 2;
@@ -64,6 +64,7 @@ function Chart({
     { key: "revenue", color: "var(--shell-53)" },
     { key: "profit", color: "var(--shell-70)" },
     { key: "customers", color: "var(--shell-43)" },
+    { key: "starmindRevenue", color: "var(--shell-97)" },
   ];
 
   const splitX =
@@ -78,7 +79,7 @@ function Chart({
       className="outlook-chart"
       viewBox={`0 0 ${CHART.w} ${CHART.h}`}
       role="img"
-      aria-label="Revenue, profit, and subscriber history with a projected tail to 2030"
+      aria-label="Revenue, profit, subscribers, and a naive Starmind overlay with a projected tail to 2030"
     >
       <defs>
         {bands.map((band) => (
@@ -169,7 +170,15 @@ export function OutlookPanel() {
   const [index, setIndex] = useState(RANGE.lastReported);
   const rows = useMemo(series, []);
   const point = atIndex(index);
-  const marginPct = point.revenue > 0 ? (point.profit / point.revenue) * 100 : 0;
+  const marginPct =
+    point.connectivityRevenue > 0
+      ? (point.profit / point.connectivityRevenue) * 100
+      : 0;
+  const mixBillions = (n: number) =>
+    (n / 1e9).toLocaleString("en-GB", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    });
   const years = [2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030];
 
   return (
@@ -185,6 +194,13 @@ export function OutlookPanel() {
             />
           </div>
           <p className="sub">{finance.revenueLabel}</p>
+          {point.starmindRevenue > 0 ? (
+            <p className="outlook-mix">
+              Starlink ${mixBillions(point.connectivityRevenue)}B
+              <br />
+              Starmind ${mixBillions(point.starmindRevenue)}B est.
+            </p>
+          ) : null}
         </div>
         <div className="outlook-metric-card">
           <div className="figure">
@@ -210,6 +226,27 @@ export function OutlookPanel() {
         </div>
       </div>
 
+      <div className="outlook-starmind">
+        <div>
+          <div className="figure">
+            <Odometer value={point.starmindGw} suffix=" GW" decimals={2} />
+            {point.starmindGw <= 0 ? (
+              <span className="status-chip">Coming soon</span>
+            ) : (
+              <span className="outlook-chip is-est">Est.</span>
+            )}
+          </div>
+          <p className="sub">Starmind orbital compute, naive overlay</p>
+        </div>
+        {point.starmindRevenue > 0 ? (
+          <p className="outlook-starmind-dollars">
+            {`$${mixBillions(point.starmindRevenue)}B at $${starmind.dollarsPerWatt}/W`}
+          </p>
+        ) : (
+          <p className="outlook-starmind-dollars">$0 until late 2027</p>
+        )}
+      </div>
+
       <Chart rows={rows} cursor={point} />
       <p className="outlook-legend">
         <span>
@@ -221,7 +258,10 @@ export function OutlookPanel() {
         <span>
           <i className="outlook-swatch" data-series="customers" /> Subscribers
         </span>
-        <span>Dashed = last reported growth held still</span>
+        <span>
+          <i className="outlook-swatch" data-series="starmind" /> Starmind est.
+        </span>
+        <span>Dashed = last reported Starlink growth, plus Starmind from 2027</span>
       </p>
 
       <div className="outlook-scrub">

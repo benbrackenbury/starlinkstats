@@ -83,6 +83,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const readLib = (name: string) => readFileSync(join(here, name), "utf8");
 const readApp = (name: string) =>
   readFileSync(join(here, "..", "app", name), "utf8");
+const readComponent = (name: string) =>
+  readFileSync(join(here, "..", "components", name), "utf8");
 
 function vecLen(v: { x: number; y: number; z: number }) {
   return Math.hypot(v.x, v.y, v.z);
@@ -133,6 +135,12 @@ function greatCircleAzimuthDeg(
   assert.equal(atIndex(monthIndex(2025, 12)).revenue, 11_387_000_000);
   assert.equal(atIndex(monthIndex(2026, 3)).projected, false);
   assert.equal(atIndex(monthIndex(2026, 4)).projected, true);
+  assert.equal(atIndex(monthIndex(2026, 3)).starmindGw, 0);
+  assert.equal(atIndex(monthIndex(2029, 12)).starmindGw, 1);
+  assert.equal(
+    atIndex(monthIndex(2029, 12)).revenue,
+    atIndex(monthIndex(2029, 12)).connectivityRevenue + 40_000_000_000,
+  );
   assert.equal(clampIndex(RANGE.start - 50), RANGE.start);
   assert.equal(clampIndex(RANGE.end + 50), RANGE.end);
 }
@@ -620,6 +628,14 @@ function greatCircleAzimuthDeg(
   // Claim: live catalog sourceUrl is the URL that actually answered.
   // fetchCatalogFresh always stores CATALOG_SOURCES[0].url.
   assert.match(readLib("constellation.ts"), /sourceUrl:\s*CATALOG_SOURCES\[0\]\.url/);
+}
+
+{
+  // Starmind is a nav panel, hashed, and still at 0 in orbit
+  const dashboard = readComponent("OrbitalDashboardClient.tsx");
+  assert.match(dashboard, /id: "starmind", label: "Starmind"/);
+  assert.match(dashboard, /starmind: "starmind"/);
+  assert.match(readLib("outlook.ts"), /starmindAt/);
 }
 
 {
