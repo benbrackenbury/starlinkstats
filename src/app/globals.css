@@ -154,9 +154,17 @@ summary { touch-action: manipulation; }
 
 .hud-icon-btn:hover { background: color-mix(in oklab, var(--ink) 10%, transparent); }
 
-.theme-switcher .hud-icon-btn { min-inline-size: 34px; padding: 0; }
+.theme-switcher .hud-icon-btn,
+.install-app .hud-icon-btn { min-inline-size: 34px; padding: 0; }
 
-.theme-switcher svg { display: inline-flex; align-items: center; justify-content: center; width: 0.95rem; height: 0.95rem; flex: none; }
+.theme-switcher svg,
+.install-app svg { display: inline-flex; align-items: center; justify-content: center; width: 0.95rem; height: 0.95rem; flex: none; }
+
+@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
+  html { overscroll-behavior: none; }
+
+  .install-app { display: none; }
+}
 
 .omarchy-chip { margin: 0; font-size: 0.76rem; font-weight: 500; background: var(--card-glass); border: 1px solid var(--line); color: var(--ink); border-radius: 999px; padding: 0.36rem 0.72rem; white-space: nowrap; }
 
@@ -838,7 +846,8 @@ html.motion-paused .track-live-dot { animation: none; }
 
   .globe-hud-top-right .hud-zoom-group:not(.theme-switcher) .hud-icon-btn + .hud-icon-btn { border-left: 0; border-top: 1px solid var(--line); }
 
-  .theme-switcher .hud-icon-btn { min-inline-size: 36px; min-block-size: 36px; }
+  .theme-switcher .hud-icon-btn,
+  .install-app .hud-icon-btn { min-inline-size: 36px; min-block-size: 36px; }
 
   .dock-presets { display: none; }
 

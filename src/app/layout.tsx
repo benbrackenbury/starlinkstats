@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Space_Grotesk } from "next/font/google";
+import { PwaRegister } from "@/components/Pwa";
 import { safariBleedBootScript } from "@/lib/safariBleed";
 import { THEME_BG, themeBootScript } from "@/lib/theme";
 import "./globals.css";
@@ -77,6 +78,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: safariBleedBootScript }} />
       </head>
       <body className={sans.className}>
+        <PwaRegister />
         <a className="skip-link" href="#cockpit-nav">
           Skip to Dashboard Panels
         </a>
