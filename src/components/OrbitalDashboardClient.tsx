@@ -464,6 +464,7 @@ export function OrbitalDashboardClient({
 
   useEffect(() => {
     if (activePanel == null) {
+      sheetDragRef.current = null;
       setDrawerExpanded(false);
       setSheetDragging(false);
     }
