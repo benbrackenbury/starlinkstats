@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Space_Grotesk } from "next/font/google";
+import { PwaRegister } from "@/components/Pwa";
 import { THEME_BG, themeBootScript } from "@/lib/theme";
 import "./globals.css";
 
@@ -38,7 +39,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: "Starlink Stats",
-    statusBarStyle: "default",
+    statusBarStyle: "black-translucent",
   },
   formatDetection: {
     telephone: false,
@@ -75,6 +76,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
       </head>
       <body className={sans.className}>
+        <PwaRegister />
         <a className="skip-link" href="#cockpit-nav">
           Skip to Dashboard Panels
         </a>

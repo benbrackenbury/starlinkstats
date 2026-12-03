@@ -7,6 +7,7 @@ import { Odometer } from "@/components/Odometer";
 import { OrbitalGlobe } from "@/components/OrbitalGlobe";
 import { OutlookPanel } from "@/components/OutlookPanel";
 import { ShellVisualizer } from "@/components/ShellVisualizer";
+import { InstallAppButton } from "@/components/Pwa";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { TrainSightingsPanel } from "@/components/TrainSightingsPanel";
 import { coverage, directToCell, finance, type Source } from "@/data/stats";
@@ -635,7 +636,12 @@ export function OrbitalDashboardClient({
           liveRef={liveRef}
           onTick={handleGlobeTick}
           onOverheadTick={handleOverheadTick}
-          topRightExtra={<ThemeSwitcher />}
+          topRightExtra={
+            <>
+              <InstallAppButton />
+              <ThemeSwitcher />
+            </>
+          }
         />
       </main>
 
