@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { GroundTrackPanel } from "@/components/GroundTrackPanel";
 import { MySkyPanel } from "@/components/MySkyPanel";
 import { Odometer } from "@/components/Odometer";
@@ -41,6 +48,7 @@ import {
 } from "@/lib/observer";
 import { pressProps } from "@/lib/press";
 import { patchQuery } from "@/lib/query";
+import { pinSafariChromeBleed } from "@/lib/safariBleed";
 
 type DrawerPanelId =
   | "mysky"
@@ -243,6 +251,10 @@ export function OrbitalDashboardClient({
   const [simDate, setSimDate] = useState<Date>(() => new Date());
   const liveRef = useRef<Record<number, SatelliteTelemetry>>({});
   const drawerBodyRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    pinSafariChromeBleed();
+  }, []);
 
   // Sync URL query params, saved observer location & deep-link hashes on mount
   useEffect(() => {
