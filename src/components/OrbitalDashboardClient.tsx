@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
 import { GroundTrackPanel } from "@/components/GroundTrackPanel";
 import { MySkyPanel } from "@/components/MySkyPanel";
 import { Odometer } from "@/components/Odometer";
@@ -35,6 +42,7 @@ import {
 } from "@/lib/observer";
 import { pressProps } from "@/lib/press";
 import { patchQuery } from "@/lib/query";
+import { clamp, settleSheet } from "@/lib/sheetSnap";
 
 type DrawerPanelId =
   | "mysky"
@@ -52,6 +60,57 @@ const NAV_PANELS: { id: DrawerPanelId; label: string }[] = [
   { id: "launches", label: "Launches" },
   { id: "business", label: "Business & Coverage" },
 ];
+
+const SHEET_MQ = "(max-width: 1023px)";
+
+type SheetDrag = {
+  pointerId: number;
+  startY: number;
+  startH: number;
+  lastY: number;
+  lastT: number;
+  velocity: number;
+  moved: boolean;
+  maxH: number;
+  midH: number;
+};
+
+function sheetHeights(el: HTMLElement) {
+  const bottomGap = window.innerHeight - el.getBoundingClientRect().bottom;
+  const maxH = Math.max(180, window.innerHeight - bottomGap - 8);
+  const midH = Math.min(window.innerHeight * 0.64, 540, maxH);
+  return { maxH, midH };
+}
+
+function ExpandIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M4 6.5V4h2.5M12 6.5V4h-2.5M4 9.5V12h2.5M12 9.5V12H9.5"
+      />
+    </svg>
+  );
+}
+
+function RestoreIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M6.5 4v2.5H4M9.5 4v2.5H12M6.5 12V9.5H4M9.5 12V9.5H12"
+      />
+    </svg>
+  );
+}
 
 const HASH_TO_PANEL: Record<string, DrawerPanelId> = {
   mysky: "mysky",
@@ -195,6 +254,8 @@ export function OrbitalDashboardClient({
     useState<SatelliteMeta | null>(null);
   const [paused, setPaused] = useState(false);
   const [activePanel, setActivePanel] = useState<DrawerPanelId | null>(null);
+  const [drawerExpanded, setDrawerExpanded] = useState(false);
+  const [sheetDragging, setSheetDragging] = useState(false);
   const [hudExpanded, setHudExpanded] = useState(true);
   const [observer, setObserver] = useState<ObserverLocation | null>(null);
   const [skyMode, setSkyMode] = useState<SkyFilterMode>("all");
@@ -231,7 +292,11 @@ export function OrbitalDashboardClient({
 
   const [simDate, setSimDate] = useState<Date>(() => new Date());
   const liveRef = useRef<Record<number, SatelliteTelemetry>>({});
+  const drawerRef = useRef<HTMLElement>(null);
   const drawerBodyRef = useRef<HTMLDivElement>(null);
+  const sheetDragRef = useRef<SheetDrag | null>(null);
+  const drawerExpandedRef = useRef(false);
+  drawerExpandedRef.current = drawerExpanded;
 
   // Sync URL query params, saved observer location & deep-link hashes on mount
   useEffect(() => {
@@ -361,12 +426,16 @@ export function OrbitalDashboardClient({
     };
   }, [observer]);
 
-  // Escape closes active drawer first, then clears satellite selection
+  // Escape restores an expanded drawer, then closes it, then clears sat selection
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.key !== "Escape") return;
       if (activePanel != null) {
-        setActivePanel(null);
+        if (drawerExpanded) {
+          setDrawerExpanded(false);
+        } else {
+          setActivePanel(null);
+        }
       } else if (selectedId != null) {
         setSelectedId(null);
         setSelectedCustomMeta(null);
@@ -374,7 +443,14 @@ export function OrbitalDashboardClient({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activePanel, selectedId]);
+  }, [activePanel, drawerExpanded, selectedId]);
+
+  useEffect(() => {
+    if (activePanel == null) {
+      setDrawerExpanded(false);
+      setSheetDragging(false);
+    }
+  }, [activePanel]);
 
   useEffect(() => {
     if (drawerBodyRef.current) {
@@ -593,6 +669,91 @@ export function OrbitalDashboardClient({
     setActivePanel((current) => (current === panel ? null : panel));
   }, []);
 
+  const clearSheetDragStyles = useCallback(() => {
+    const el = drawerRef.current;
+    if (!el) return;
+    el.style.height = "";
+    el.style.maxHeight = "";
+  }, []);
+
+  const onSheetPointerDown = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    if (!window.matchMedia(SHEET_MQ).matches) return;
+    if ((event.target as Element | null)?.closest("button")) return;
+    const el = drawerRef.current;
+    if (!el) return;
+    const { maxH, midH } = sheetHeights(el);
+    sheetDragRef.current = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startH: el.getBoundingClientRect().height,
+      lastY: event.clientY,
+      lastT: performance.now(),
+      velocity: 0,
+      moved: false,
+      maxH,
+      midH,
+    };
+    el.style.transition = "none";
+    setSheetDragging(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }, []);
+
+  const onSheetPointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const drag = sheetDragRef.current;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const now = performance.now();
+    const dt = now - drag.lastT;
+    if (dt > 0) {
+      drag.velocity = (event.clientY - drag.lastY) / dt;
+    }
+    drag.lastY = event.clientY;
+    drag.lastT = now;
+    const dy = event.clientY - drag.startY;
+    if (!drag.moved && Math.abs(dy) < 6) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      setSheetDragging(true);
+    }
+    const el = drawerRef.current;
+    if (!el) return;
+    const nextH = clamp(drag.startH - dy, 120, drag.maxH);
+    el.style.height = `${nextH}px`;
+    el.style.maxHeight = "none";
+  }, []);
+
+  const onSheetLostPointerCapture = useCallback(() => {
+    const drag = sheetDragRef.current;
+    sheetDragRef.current = null;
+    const el = drawerRef.current;
+    if (el) el.style.transition = "";
+    setSheetDragging(false);
+    if (!drag) return;
+    if (!drag.moved) return;
+    const currentH = clamp(
+      drag.startH - (drag.lastY - drag.startY),
+      120,
+      drag.maxH,
+    );
+    const snap = settleSheet(
+      currentH,
+      drag.velocity,
+      drawerExpandedRef.current,
+      drag.maxH,
+      drag.midH,
+    );
+    if (snap === "close") {
+      setActivePanel(null);
+    } else {
+      setDrawerExpanded(snap === "expanded");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sheetDragging) return;
+    clearSheetDragStyles();
+  }, [sheetDragging, drawerExpanded, activePanel, clearSheetDragStyles]);
+
   const servingCount = useMemo(
     () => overheadSnapshots.filter((s) => s.look.canServe).length,
     [overheadSnapshots],
@@ -794,22 +955,50 @@ export function OrbitalDashboardClient({
       {activePanel ? (
         <aside
           id="cockpit-drawer"
-          className="cockpit-drawer"
+          ref={drawerRef}
+          className={[
+            "cockpit-drawer",
+            drawerExpanded ? "is-expanded" : "",
+            sheetDragging ? "is-dragging" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
           aria-label={activeNavMeta?.label ?? "Telemetry Panel"}
         >
-          <div className="drawer-header">
+          <div
+            className="drawer-header"
+            onPointerDown={onSheetPointerDown}
+            onPointerMove={onSheetPointerMove}
+            onLostPointerCapture={onSheetLostPointerCapture}
+          >
+            <span className="drawer-grabber" aria-hidden="true" />
             <div className="drawer-title-group">
               <p className="kicker">Orbital Telemetry</p>
               <h2 className="drawer-title">{activeNavMeta?.label}</h2>
             </div>
-            <button
-              type="button"
-              className="drawer-close-btn"
-              aria-label="Close panel and return to full globe"
-              {...pressProps(() => setActivePanel(null))}
-            >
-              ×
-            </button>
+            <div className="drawer-header-actions">
+              <button
+                type="button"
+                className="drawer-close-btn"
+                aria-pressed={drawerExpanded}
+                aria-label={
+                  drawerExpanded
+                    ? "Restore panel size"
+                    : "Expand panel to full screen"
+                }
+                {...pressProps(() => setDrawerExpanded((open) => !open))}
+              >
+                {drawerExpanded ? <RestoreIcon /> : <ExpandIcon />}
+              </button>
+              <button
+                type="button"
+                className="drawer-close-btn"
+                aria-label="Close panel and return to full globe"
+                {...pressProps(() => setActivePanel(null))}
+              >
+                ×
+              </button>
+            </div>
           </div>
 
           <div className="drawer-body" ref={drawerBodyRef}>

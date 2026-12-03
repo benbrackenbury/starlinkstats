@@ -173,6 +173,12 @@ summary { touch-action: manipulation; }
 .hud-close-btn:hover,
 .drawer-close-btn:hover { border-color: var(--line-strong); }
 
+.drawer-close-btn svg { width: 0.85rem; height: 0.85rem; display: block; }
+
+.drawer-header-actions { display: inline-flex; align-items: center; gap: 0.35rem; flex-shrink: 0; }
+
+.drawer-grabber { display: none; }
+
 .telemetry-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 0.65rem; margin: 0 0 0.72rem; }
 
 .telemetry-grid dt { font-family: var(--font-mono), ui-monospace, monospace; font-size: 0.63rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
@@ -221,7 +227,19 @@ summary { touch-action: manipulation; }
 
 .cockpit-drawer { container-type: inline-size; position: fixed; top: calc(max(0.9rem, env(safe-area-inset-top)) + 3rem); right: max(0.9rem, env(safe-area-inset-right)); bottom: max(0.9rem, env(safe-area-inset-bottom)); z-index: 22; width: min(516px, calc(100vw - 1.8rem)); display: flex; flex-direction: column; border-radius: 1.15rem; background: var(--drawer-glass); backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px); border: 1px solid var(--line-strong); box-shadow: 0 24px 64px -18px rgba(2, 6, 23, 0.65); overflow: hidden; }
 
-.drawer-header { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.95rem 1.15rem 0.85rem; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.cockpit-drawer.is-expanded,
+.cockpit-drawer.is-dragging,
+.cockpit-drawer:active { z-index: 26; }
+
+.cockpit-drawer.is-expanded { top: max(0.9rem, env(safe-area-inset-top)); left: max(0.9rem, env(safe-area-inset-left)); right: max(0.9rem, env(safe-area-inset-right)); bottom: calc(max(0.9rem, env(safe-area-inset-bottom)) + 3.55rem); width: auto; }
+
+.cockpit-shell:has(.cockpit-drawer.is-expanded) .cockpit-nav { z-index: 28; }
+
+@media (min-width: 1024px) {
+  .cockpit-shell:has(.cockpit-drawer.is-expanded) .cockpit-nav { left: 50%; transform: translateX(-50%); max-width: calc(100vw - 1.8rem); }
+}
+
+.drawer-header { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; padding: 0.95rem 1.15rem 0.85rem; border-bottom: 1px solid var(--line); flex-shrink: 0; -webkit-user-select: none; user-select: none; }
 
 .drawer-title-group .kicker { margin: 0 0 0.15rem; }
 
@@ -748,7 +766,8 @@ tbody td .note { grid-column: 2; margin: 0.08rem 0 0; font-size: 0.72rem; }
   .track-map-path.is-active { animation: track-crawl 16s linear infinite; }
   .track-map-pulse { animation: sat-pulse 2.2s ease-out infinite; }
   .track-live-dot { animation: live-dot 1.6s ease-out infinite; }
-  .cockpit-drawer { animation: drawer-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
+  .cockpit-drawer { animation: drawer-in 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; transition: top 0.24s cubic-bezier(0.22, 1, 0.36, 1), right 0.24s cubic-bezier(0.22, 1, 0.36, 1), bottom 0.24s cubic-bezier(0.22, 1, 0.36, 1), left 0.24s cubic-bezier(0.22, 1, 0.36, 1), width 0.24s cubic-bezier(0.22, 1, 0.36, 1), height 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+  .cockpit-drawer.is-dragging { transition: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -790,7 +809,8 @@ html.motion-paused .track-live-dot { animation: none; }
   .hud-chip,
   .hud-icon-btn,
   .nav-pill,
-  .mini-action-btn { min-block-size: 36px; }
+  .mini-action-btn,
+  .drawer-close-btn { min-block-size: 36px; min-inline-size: 36px; }
 
   .sight-field input,
   .mysky-search-field input { font-size: max(1rem, 1em); min-block-size: 44px; }
@@ -832,9 +852,19 @@ html.motion-paused .track-live-dot { animation: none; }
 
   .cockpit-drawer { top: auto; left: max(0.65rem, env(safe-area-inset-left)); right: max(0.65rem, env(safe-area-inset-right)); bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 3.55rem); width: auto; height: min(64dvh, 540px); max-height: calc(100dvh - 12.25rem); }
 
+  .cockpit-drawer.is-expanded { top: auto; left: max(0.65rem, env(safe-area-inset-left)); right: max(0.65rem, env(safe-area-inset-right)); bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 3.55rem); width: auto; height: calc(100dvh - max(0.65rem, env(safe-area-inset-top)) - max(0.75rem, env(safe-area-inset-bottom)) - 3.55rem); max-height: none; }
+
+  .drawer-header { position: relative; padding-top: 1.2rem; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+
+  .drawer-header .drawer-close-btn { cursor: pointer; touch-action: manipulation; }
+
+  .cockpit-drawer.is-dragging .drawer-header { cursor: grabbing; }
+
+  .drawer-grabber { display: block; position: absolute; top: 0.42rem; left: 50%; width: 2.55rem; height: 0.28rem; border-radius: 999px; background: color-mix(in oklab, var(--ink) 28%, transparent); transform: translateX(-50%); pointer-events: none; }
+
   @media (prefers-reduced-motion: no-preference) {
     .cockpit-drawer { animation: sheet-up 0.24s cubic-bezier(0.22, 1, 0.36, 1) both; }
-}
+  }
 
   .globe-telemetry-card,
   .globe-telemetry-card.is-shifted { top: auto; left: max(0.75rem, env(safe-area-inset-left)); right: max(0.75rem, env(safe-area-inset-right)); bottom: calc(max(0.75rem, env(safe-area-inset-bottom)) + 6.9rem); width: auto; max-height: min(52dvh, 380px); }
