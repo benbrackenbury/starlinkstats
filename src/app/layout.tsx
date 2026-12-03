@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Space_Grotesk } from "next/font/google";
 import { PwaRegister } from "@/components/Pwa";
+import { safariBleedBootScript } from "@/lib/safariBleed";
 import { THEME_BG, themeBootScript } from "@/lib/theme";
 import "./globals.css";
 
@@ -39,7 +40,7 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     title: "Starlink Stats",
-    statusBarStyle: "default",
+    statusBarStyle: "black-translucent",
   },
   formatDetection: {
     telephone: false,
@@ -74,6 +75,7 @@ export default function RootLayout({
       <head>
         <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
         <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+        <script dangerouslySetInnerHTML={{ __html: safariBleedBootScript }} />
       </head>
       <body className={sans.className}>
         <PwaRegister />

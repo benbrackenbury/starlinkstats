@@ -1,4 +1,13 @@
-:root { color-scheme: light dark; }
+:root {
+  color-scheme: light dark;
+  --safari-top-bleed: 0px;
+  --safari-bottom-bleed: 0px;
+}
+
+html[data-safari-bleed] {
+  --safari-top-bleed: 100px;
+  --safari-bottom-bleed: 160px;
+}
 
 :root,
 html[data-theme="light"] { color-scheme: light; --bg: var(--omarchy-background, #eef3f8); --ink: var(--omarchy-foreground, #0f172a); --muted: var(--omarchy-dark-foreground, #475569); --line: var(--omarchy-muted, rgba(15, 23, 42, 0.14)); --line-strong: rgba(15, 23, 42, 0.24); --card: var(--omarchy-lighter-background, #ffffff); --card-glass: rgba(255, 255, 255, 0.78); --drawer-glass: rgba(248, 250, 252, 0.9); --bar: var(--omarchy-selection, rgba(15, 23, 42, 0.06)); --accent: var(--omarchy-accent, #0f172a); --accent-ink: var(--omarchy-darker-background, #f8fafc); --accent-glow: #0284c7; --shell-43: var(--omarchy-orange, #c25e0a); --shell-53: var(--omarchy-green, #0f766e); --shell-70: var(--omarchy-blue, #0369a1); --shell-97: var(--omarchy-magenta, #7e22ce); --live: var(--omarchy-red, #dc2626); --sunlit: #b45309; --globe-stage-bg: radial-gradient(
@@ -40,7 +49,7 @@ html[data-theme="dark"] { color-scheme: dark; --bg: var(--omarchy-background, #0
 html { touch-action: manipulation; -webkit-tap-highlight-color: color-mix(in oklab, var(--ink) 18%, transparent); accent-color: var(--accent-glow); }
 
 html,
-body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: var(--bg); color: var(--ink); }
+body { margin: 0; padding: 0; width: 100%; min-height: 100dvh; overflow: hidden; overscroll-behavior: none; background-color: var(--bg); color: var(--ink); }
 
 body { font-family: var(--font-sans), "IBM Plex Sans", "Segoe UI", sans-serif; line-height: 1.5; text-rendering: optimizeLegibility; }
 
@@ -58,7 +67,7 @@ button,
 a,
 summary { touch-action: manipulation; }
 
-.cockpit-shell { position: relative; width: 100%; height: 100dvh; overflow: hidden; background: var(--globe-stage-bg); }
+.cockpit-shell { position: relative; width: 100%; height: calc(var(--safari-top-bleed) + 100dvh + var(--safari-bottom-bleed)); overflow: hidden; background: var(--globe-stage-bg); }
 
 .cockpit-stage { position: absolute; inset: 0; width: 100%; height: 100%; }
 
@@ -211,7 +220,7 @@ summary { touch-action: manipulation; }
 
 .hud-chip.is-off { opacity: 0.44; }
 
-.cockpit-nav { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(0.85rem, env(safe-area-inset-bottom)); z-index: 18; display: inline-flex; align-items: center; gap: 0.26rem; padding: 0.28rem; border-radius: 999px; background: var(--drawer-glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--line-strong); box-shadow: 0 14px 36px -14px rgba(2, 6, 23, 0.55); max-width: calc(100vw - 1.8rem); overflow-x: auto; scrollbar-width: none; }
+.cockpit-nav { position: fixed; left: 50%; transform: translateX(-50%); bottom: max(0.85rem, env(safe-area-inset-bottom)); z-index: 18; display: inline-flex; align-items: center; gap: 0.26rem; padding: 0.28rem; border-radius: 999px; background: var(--drawer-glass); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); border: 1px solid var(--line-strong); box-shadow: 0 14px 36px -14px rgba(2, 6, 23, 0.55); max-width: calc(100vw - 1.8rem); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 0.28rem; }
 
 .cockpit-shell:has(.cockpit-drawer) .cockpit-nav { left: max(0.9rem, env(safe-area-inset-left)); transform: none; max-width: calc(100vw - 548px); }
 
@@ -385,6 +394,16 @@ h3::before { content: ""; width: 5px; height: 5px; border-radius: 1.5px; backgro
 
 .outlook-metric-card .sub { margin: 0.2rem 0 0; font-size: 0.72rem; }
 
+.outlook-mix { margin: 0.28rem 0 0; font-size: 0.68rem; color: var(--muted); text-wrap: pretty; }
+
+.outlook-starmind { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.45rem 0.8rem; margin: 0 0 0.8rem; padding: 0.6rem 0.72rem; background: var(--bar); border: 1px solid var(--line); border-radius: 0.75rem; }
+
+.outlook-starmind .figure { font-size: 1.15rem; }
+
+.outlook-starmind .sub { margin: 0.2rem 0 0; }
+
+.outlook-starmind-dollars { margin: 0; font-family: var(--font-mono), ui-monospace, monospace; font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+
 .margin-badge { font-family: var(--font-mono), ui-monospace, monospace; font-size: 0.64rem; font-weight: 500; padding: 0.1rem 0.38rem; border-radius: 999px; background: color-mix(in oklab, var(--shell-70) 16%, var(--card)); border: 1px solid color-mix(in oklab, var(--shell-70) 38%, var(--line)); color: var(--ink); }
 
 .outlook-chart { display: block; width: 100%; height: auto; margin: 0.2rem 0 0.45rem; background: var(--bar); border: 1px solid var(--line); border-radius: 0.75rem; }
@@ -400,6 +419,7 @@ h3::before { content: ""; width: 5px; height: 5px; border-radius: 1.5px; backgro
 .outlook-swatch[data-series="revenue"] { background: var(--shell-53); }
 .outlook-swatch[data-series="profit"] { background: var(--shell-70); }
 .outlook-swatch[data-series="customers"] { background: var(--shell-43); }
+.outlook-swatch[data-series="starmind"] { background: var(--shell-97); }
 
 .outlook-scrub-head { display: flex; justify-content: space-between; align-items: baseline; gap: 0.6rem; margin-bottom: 0.3rem; }
 
@@ -541,6 +561,8 @@ tbody td .note { grid-column: 2; margin: 0.08rem 0 0; font-size: 0.72rem; }
 .masthead-observer-serve { font-family: var(--font-mono), ui-monospace, monospace; font-size: 0.67rem; color: var(--shell-53); font-weight: 600; white-space: nowrap; }
 
 .nav-pill-badge { display: inline-flex; align-items: center; justify-content: center; margin-inline-start: 0.38rem; padding: 0.04rem 0.4rem; border-radius: 999px; font-family: var(--font-mono), ui-monospace, monospace; font-size: 0.66rem; font-weight: 600; background: color-mix(in oklab, var(--shell-53) 22%, var(--bar)); color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.nav-pill-badge.is-soon { background: color-mix(in oklab, var(--shell-43) 22%, var(--bar)); font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; font-variant-numeric: normal; }
 
 .nav-pill.is-active .nav-pill-badge { background: color-mix(in oklab, var(--accent-ink) 20%, transparent); color: var(--accent-ink); }
 
@@ -781,6 +803,7 @@ html.motion-paused .track-live-dot { animation: none; }
   .version-card,
   .shell-card,
   .task-row,
+  .outlook-starmind,
   .observer-banner,
   .mysky-metric-card,
   .primary-serve-callout,

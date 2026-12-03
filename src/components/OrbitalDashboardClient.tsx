@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { GroundTrackPanel } from "@/components/GroundTrackPanel";
 import { MySkyPanel } from "@/components/MySkyPanel";
 import { Odometer } from "@/components/Odometer";
@@ -10,7 +17,13 @@ import { ShellVisualizer } from "@/components/ShellVisualizer";
 import { InstallAppButton } from "@/components/Pwa";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { TrainSightingsPanel } from "@/components/TrainSightingsPanel";
-import { coverage, directToCell, finance, type Source } from "@/data/stats";
+import {
+  coverage,
+  directToCell,
+  finance,
+  starmind,
+  type Source,
+} from "@/data/stats";
 import { formatCount, formatLaunchWhen, formatUtcDay } from "@/lib/format";
 import {
   formatLat,
@@ -36,6 +49,7 @@ import {
 } from "@/lib/observer";
 import { pressProps } from "@/lib/press";
 import { patchQuery } from "@/lib/query";
+import { pinSafariChromeBleed } from "@/lib/safariBleed";
 
 type DrawerPanelId =
   | "mysky"
@@ -43,7 +57,8 @@ type DrawerPanelId =
   | "tracks"
   | "trains"
   | "launches"
-  | "business";
+  | "business"
+  | "starmind";
 
 const NAV_PANELS: { id: DrawerPanelId; label: string }[] = [
   { id: "mysky", label: "My Sky" },
@@ -52,6 +67,7 @@ const NAV_PANELS: { id: DrawerPanelId; label: string }[] = [
   { id: "trains", label: "Visible Trains" },
   { id: "launches", label: "Launches" },
   { id: "business", label: "Business & Coverage" },
+  { id: "starmind", label: "Starmind" },
 ];
 
 const HASH_TO_PANEL: Record<string, DrawerPanelId> = {
@@ -67,6 +83,9 @@ const HASH_TO_PANEL: Record<string, DrawerPanelId> = {
   customers: "business",
   coverage: "business",
   d2c: "business",
+  starmind: "starmind",
+  odc: "starmind",
+  ai1: "starmind",
 };
 
 function Brand({ children = "Starlink" }: { children?: string }) {
@@ -234,6 +253,10 @@ export function OrbitalDashboardClient({
   const liveRef = useRef<Record<number, SatelliteTelemetry>>({});
   const drawerBodyRef = useRef<HTMLDivElement>(null);
 
+  useLayoutEffect(() => {
+    pinSafariChromeBleed();
+  }, []);
+
   // Sync URL query params, saved observer location & deep-link hashes on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -381,6 +404,9 @@ export function OrbitalDashboardClient({
     if (drawerBodyRef.current) {
       drawerBodyRef.current.scrollTop = 0;
     }
+    const nav = document.getElementById("cockpit-nav");
+    const active = nav?.querySelector<HTMLElement>(".nav-pill.is-active");
+    active?.scrollIntoView({ inline: "nearest", block: "nearest" });
   }, [activePanel]);
 
   const shellRows = useMemo(
@@ -776,6 +802,9 @@ export function OrbitalDashboardClient({
               {item.id === "mysky" && observer && servingCount > 0 ? (
                 <span className="nav-pill-badge">{servingCount}</span>
               ) : null}
+              {item.id === "starmind" ? (
+                <span className="nav-pill-badge is-soon">Soon</span>
+              ) : null}
             </button>
           );
         })}
@@ -1007,13 +1036,16 @@ export function OrbitalDashboardClient({
                 <section id="finance" className="drawer-section">
                   <h3>Revenue, Profit, and Customers</h3>
                   <p className="sub">
-                    Drag the year to move through prospectus history and a naive
-                    projection to 2030.
+                    Drag the year through prospectus history and a naive
+                    projection to 2030. After late 2027 the revenue line includes
+                    a Starmind estimate.
                   </p>
                   <OutlookPanel />
                   <p className="note">{finance.caveat}</p>
                   <SourceLine {...finance.source} />
                   <SourceLine {...finance.sourceFiling} />
+                  <SourceLine {...starmind.sourceFlight} />
+                  <SourceLine {...starmind.sourceValue} />
                 </section>
 
                 <section id="coverage" className="drawer-section">
@@ -1068,6 +1100,94 @@ export function OrbitalDashboardClient({
                     ))}
                   </ul>
                   <SourceLine {...directToCell.source} />
+                </section>
+              </div>
+            ) : null}
+
+            {activePanel === "starmind" ? (
+              <div className="drawer-stack">
+                <section id="starmind" className="drawer-section">
+                  <h3>In orbit</h3>
+                  <div className="figure">
+                    {formatCount(starmind.inOrbit)}
+                    <span className="status-chip">Coming soon</span>
+                  </div>
+                  <p className="sub">
+                    SpaceX orbital data centers. Each AI1 satellite would run
+                    compute in sun-synchronous orbit, then send results to Earth
+                    through <Brand /> lasers. None have launched.
+                  </p>
+                  <p className="note">
+                    The Business panel&apos;s dashed revenue line adds a naive
+                    Starmind estimate after late 2027. Drag the year there to
+                    see it.
+                  </p>
+                </section>
+
+                <section id="ai1" className="drawer-section">
+                  <h3>{starmind.vehicle.name}</h3>
+                  <p className="sub">{starmind.vehicle.note}</p>
+                  <dl className="telemetry-grid">
+                    {starmind.vehicle.specs.map((row) => (
+                      <div key={row.label}>
+                        <dt>{row.label}</dt>
+                        <dd>{row.value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  <SourceLine {...starmind.source} />
+                  <SourceLine {...starmind.sourceNvidia} />
+                </section>
+
+                <section id="starmind-shells" className="drawer-section">
+                  <h3>Planned shells</h3>
+                  <div className="figure">
+                    {formatCount(starmind.authorized)}
+                    <span className="masthead-unit">FCC grant</span>
+                  </div>
+                  <p className="sub">
+                    Authorised fleet of one million, in 50 km shells from 500 to
+                    1,002 km. Optical links carry the traffic. Ka-band is backup
+                    TT&amp;C only.
+                  </p>
+                  <ul className="task-list" role="list">
+                    {starmind.shells.map((row) => (
+                      <li
+                        key={`${row.inclination}-${row.altitude}`}
+                        className="task-row is-upcoming"
+                      >
+                        <span className="task-mark" aria-hidden="true" />
+                        <div className="task-copy">
+                          <p className="task-title">{row.inclination}</p>
+                          <p className="task-meta">{row.kind}</p>
+                        </div>
+                        <div className="task-side">
+                          <span className="task-payload">{row.altitude}</span>
+                          <span className="task-status">Planned</span>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <SourceLine {...starmind.sourceFcc} />
+                </section>
+
+                <section id="starmind-when" className="drawer-section">
+                  <h3>When</h3>
+                  <p className="sub">{starmind.production}</p>
+                  <ul className="task-list" role="list">
+                    {starmind.milestones.map((row) => (
+                      <li key={row.when} className="task-row is-upcoming">
+                        <span className="task-mark" aria-hidden="true" />
+                        <div className="task-copy">
+                          <p className="task-title">{row.when}</p>
+                          <p className="task-meta">{row.what}</p>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <SourceLine {...starmind.source} />
+                  <SourceLine {...starmind.sourceFlight} />
+                  <SourceLine {...starmind.sourceFcc} />
                 </section>
               </div>
             ) : null}
