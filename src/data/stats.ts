@@ -119,10 +119,11 @@ export const launches = {
 
 export const finance = {
   revenueLabel: "Connectivity revenue, trailing twelve months",
+  combinedRevenueLabel: "Starlink plus Starmind estimate, trailing twelve months",
   profitLabel: "Connectivity operating income, trailing twelve months",
   customersLabel: "Starlink subscribers (service lines)",
   caveat:
-    "Solid line is prospectus history. After March 2026 the dashed line holds the last reported growth rate still. That is not a SpaceX forecast. Revenue and profit after year-end 2025 are trailing twelve months: 2025 plus Q1 2026 minus Q1 2025. The connectivity unit is primarily Starlink.",
+    "Solid line is prospectus history. After March 2026 the dashed line holds the last reported Starlink growth rate still. From late 2027 it also adds a naive Starmind overlay: orbital compute ramps from nothing to 1 GW by the end of 2029, priced at $40 per watt, the midpoint of Musk's $30 to $50 for AI compute. That is not a SpaceX forecast. Starmind is left out of operating income. The prospectus says orbital compute may never be profitable. Revenue and profit after year-end 2025 are trailing twelve months: 2025 plus Q1 2026 minus Q1 2025. The connectivity unit is primarily Starlink.",
   source: {
     label: "CNBC, reporting SpaceX IPO prospectus",
     url: "https://www.cnbc.com/2026/05/21/spacex-starlink-growth-profit-nasdaq-ipo.html",
@@ -248,5 +249,72 @@ export const directToCell = {
     url: "https://www.starlink.com/business/direct-to-cell",
     publishedIso: "2026-10-29",
     publishedNote: "Fetched",
+  } satisfies Source,
+};
+
+export const starmind = {
+  inOrbit: 0,
+  authorized: 1_000_000,
+  headline: "Coming soon",
+  summary:
+    "SpaceX orbital data centers. Each AI1 satellite would run compute in sun-synchronous orbit, then send results to Earth through Starlink lasers. None have launched.",
+  vehicle: {
+    name: "AI1",
+    note: "First design. Compute lives on the satellite. Results come home through Starlink.",
+    specs: [
+      { label: "Deployed height", value: "30 m" },
+      { label: "Wingspan", value: "75 m" },
+      { label: "Compute payload", value: "250 kW peak / 175 kW avg" },
+      { label: "Vehicle efficiency", value: "75 kW / ton" },
+    ],
+  },
+  shells: [
+    { inclination: "26-32°", altitude: "550-568 km", kind: "Low inclination" },
+    { inclination: "97.7°", altitude: "565-585 km", kind: "Sun-synchronous" },
+    { inclination: "30°", altitude: "686-718 km", kind: "Low inclination" },
+    { inclination: "97.2°", altitude: "707-744 km", kind: "Sun-synchronous" },
+    { inclination: "30°", altitude: "946-978 km", kind: "Low inclination" },
+    { inclination: "99.4°", altitude: "967-1,002 km", kind: "Sun-synchronous" },
+  ],
+  production:
+    "SpaceX is building the Gigasat Factory in Bastrop to make AI satellites at scale, starting as soon as late 2027.",
+  milestones: [
+    { when: "Q3 2027", what: "Musk: first Starmind launches" },
+    { when: "Late 2027", what: "Gigasat Factory, first thousands if on target" },
+    { when: "25 Nov 2033", what: "FCC: first satellite, or the grant lapses" },
+    { when: "25 Nov 2035", what: "FCC: 10% of the authorised fleet" },
+    { when: "25 Nov 2038", what: "FCC: half the authorised fleet" },
+    { when: "25 Nov 2040", what: "FCC: full 1,000,000, or the grant lapses" },
+  ],
+  // Naive outlook overlay. 0 until first-flight month, then a straight line to 1 GW.
+  firstFlight: { year: 2027, month: 9 },
+  oneGw: { year: 2029, month: 12, gw: 1 },
+  dollarsPerWatt: 40,
+  source: {
+    label: "SpaceX, Starmind",
+    url: "https://www.spacex.com/spacexai/starmind",
+    publishedIso: "2026-12-03",
+    publishedNote: "Fetched",
+  } satisfies Source,
+  sourceFcc: {
+    label: "FCC, Starmind authorization (DA 26-1273)",
+    url: "https://www.fcc.gov/document/fcc-authorizes-1-million-satellites-data-centers-space",
+    publishedIso: "2026-11-25",
+  } satisfies Source,
+  sourceFlight: {
+    label: "TechCrunch, reporting Musk on Q3 2027 first launches and a 1 GW annual rate",
+    url: "https://techcrunch.com/2026/12/01/spacex-is-planning-to-launch-19-billion-of-chips-into-space-every-year/",
+    publishedIso: "2026-12-01",
+  } satisfies Source,
+  sourceValue: {
+    label: "Tom's Hardware, reporting Musk on $30 to $50 per watt of AI compute",
+    url: "https://www.tomshardware.com/tech-industry/artificial-intelligence/elon-musk-says-xai-will-increase-data-center-capacity-7x-by-2027-targeting-10-gigawatts-of-compute-up-to-usd500-billion-in-revenue-by-the-end-of-next-year",
+    publishedIso: "2026-08-13",
+    publishedNote: "Terrestrial xAI clusters; the overlay applies that $/W to Starmind gigawatts",
+  } satisfies Source,
+  sourceNvidia: {
+    label: "NVIDIA, Kyber Galaxy with SpaceX",
+    url: "https://nvidianews.nvidia.com/news/nvidia-launches-vera-rubin-nvl72-space-computing-platform-in-partnership-with-spacex",
+    publishedIso: "2026-12-01",
   } satisfies Source,
 };
