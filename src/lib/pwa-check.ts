@@ -37,6 +37,9 @@ const sw = readFileSync(
 );
 assert.match(sw, /addEventListener\(\s*["']fetch["']/);
 assert.match(sw, /caches\.open/);
+assert.match(sw, /pathname\.startsWith\("\/api\/"\)/);
+assert.match(sw, /no-store/);
+assert.match(sw, /waitUntil/);
 assert.doesNotMatch(sw, /addEventListener\(\s*["']fetch["']\s*,\s*\(\s*event\s*\)\s*=>\s*\{\s*\}/);
 
 console.log("pwa-check ok");
