@@ -7,6 +7,7 @@ export const SAFARI_BOTTOM_BLEED_PX = 160;
 export function shouldBleedIntoSafariChrome(): boolean {
   if (typeof window === "undefined") return false;
   const nav = window.navigator as Navigator & { standalone?: boolean };
+  // Installed iOS PWAs size with --app-height: 100vh instead of this overlay bleed.
   if (nav.standalone) return false;
   if (
     window.matchMedia("(display-mode: standalone), (display-mode: fullscreen)")

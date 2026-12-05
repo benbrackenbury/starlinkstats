@@ -31,6 +31,30 @@ assert.ok(
   ),
 );
 
+const css = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "../app/globals.css"),
+  "utf8",
+);
+assert.match(css, /--app-height:\s*100dvh/);
+assert.match(
+  css,
+  /@media \(display-mode: standalone\)[\s\S]*--app-height:\s*100vh/,
+);
+assert.match(
+  css,
+  /height: calc\(var\(--safari-top-bleed\) \+ var\(--app-height\) \+ var\(--safari-bottom-bleed\)\)/,
+);
+
+const bleed = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), "./safariBleed.ts"),
+  "utf8",
+);
+assert.match(bleed, /if \(nav\.standalone\) return false/);
+assert.match(
+  bleed,
+  /if\(nav\.standalone\) return;/,
+);
+
 const sw = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), "../../public/sw.js"),
   "utf8",
