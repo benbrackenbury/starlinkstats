@@ -2,6 +2,7 @@
   color-scheme: light dark;
   --safari-top-bleed: 0px;
   --safari-bottom-bleed: 0px;
+  --app-height: 100dvh;
 }
 
 html[data-safari-bleed] {
@@ -49,7 +50,7 @@ html[data-theme="dark"] { color-scheme: dark; --bg: var(--omarchy-background, #0
 html { touch-action: manipulation; -webkit-tap-highlight-color: color-mix(in oklab, var(--ink) 18%, transparent); accent-color: var(--accent-glow); }
 
 html,
-body { margin: 0; padding: 0; width: 100%; min-height: 100dvh; overflow: hidden; overscroll-behavior: none; background-color: var(--bg); color: var(--ink); }
+body { margin: 0; padding: 0; width: 100%; min-height: var(--app-height); overflow: hidden; overscroll-behavior: none; background-color: var(--bg); color: var(--ink); }
 
 body { font-family: var(--font-sans), "IBM Plex Sans", "Segoe UI", sans-serif; line-height: 1.5; text-rendering: optimizeLegibility; }
 
@@ -67,7 +68,7 @@ button,
 a,
 summary { touch-action: manipulation; }
 
-.cockpit-shell { position: relative; width: 100%; height: calc(var(--safari-top-bleed) + 100dvh + var(--safari-bottom-bleed)); overflow: hidden; background: var(--globe-stage-bg); }
+.cockpit-shell { position: relative; width: 100%; height: calc(var(--safari-top-bleed) + var(--app-height) + var(--safari-bottom-bleed)); overflow: hidden; background: var(--globe-stage-bg); }
 
 .cockpit-stage { position: absolute; inset: 0; width: 100%; height: 100%; }
 
@@ -161,7 +162,18 @@ summary { touch-action: manipulation; }
 .install-app svg { display: inline-flex; align-items: center; justify-content: center; width: 0.95rem; height: 0.95rem; flex: none; }
 
 @media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
-  html { overscroll-behavior: none; }
+  /* iOS Home Screen PWAs report 100dvh one status-bar short, and paint the leftover
+     strip black. 100vh is the full screen, so iOS grows the webview to fit. */
+  :root {
+    --app-height: 100vh;
+  }
+
+  html,
+  body {
+    height: var(--app-height);
+    background: var(--globe-stage-bg);
+    overscroll-behavior: none;
+  }
 
   .install-app { display: none; }
 }
